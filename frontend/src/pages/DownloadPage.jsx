@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import QueueCard from '../components/QueueCard';
 
-const VIDEO_QUALITIES = ['Best available', '1080p', '720p', '480p', '360p'];
+const DEFAULT_QUALITIES = ['Best available', '1080p', '720p', '480p', '360p'];
 const VIDEO_FORMATS = ['MP4', 'MKV', 'WEBM'];
 const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
 
@@ -9,27 +9,30 @@ export default function DownloadPage({
   config,
   queue,
   onBrowseDir,
+  onAnalyzeUrl,
   onAddDownload,
   onCancelQueueItem,
   onRetryQueueItem,
   onRemoveQueueItem,
   onOpenFolder,
 }) {
-  const [url, setUrl] = useState('https://example.com/watch?v=[VIDEO-ID]');
+  const [url, setUrl] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [videoInfo, setVideoInfo] = useState({
-    title: '[Video title appears here]',
-    channel: '[Channel name]',
-    duration: '12:34',
+    title: 'Paste a video URL above and click Analyze',
+    channel: 'Ready to inspect streams',
+    duration: '--:--',
     resolutions: ['1080p', '720p', '480p', '360p'],
     hasAudioStreams: true,
     thumbnail: '',
+    analyzed: false,
   });
 
   const [mode, setMode] = useState(config?.defaultMode || 'video');
   const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
   const [format, setFormat] = useState(config?.defaultVideoFormat || 'MP4');
-  const [saveDir, setSaveDir] = useState(config?.downloadDir || 'C:\\Users\\[you]\\Downloads');
+  const [saveDir, setSaveDir] = useState(config?.downloadDir || '');
 
   useEffect(() => {
     if (config) {
@@ -53,35 +56,46 @@ export default function DownloadPage({
     }
   };
 
-  const handleAnalyze = (e) => {
+  const handleAnalyze = async (e) => {
     e.preventDefault();
-    if (!url.trim()) return;
+    if (!url.trim()) {
+      setErrorMsg('Please paste a video URL first.');
+      return;
+    }
+    setErrorMsg('');
     setAnalyzing(true);
-    setTimeout(() => {
+    try {
+      const info = await onAnalyzeUrl(url.trim());
       setVideoInfo({
-        title:
-          url.includes('[VIDEO-ID]')
-            ? '[Video title appears here]'
-            : `Analyzed Media (${url.replace(/^https?:\/\//, '').slice(0, 32)})`,
-        channel: url.includes('[VIDEO-ID]') ? '[Channel name]' : 'Detected Channel',
-        duration: '12:34',
-        resolutions: ['1080p', '720p', '480p', '360p'],
-        hasAudioStreams: true,
-        thumbnail: '',
+        ...info,
+        resolutions: info.resolutions?.length ? info.resolutions : ['Best available'],
+        analyzed: true,
       });
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
       setAnalyzing(false);
-    }, 300);
+    }
   };
 
-  const handleDownload = () => {
-    onAddDownload({
-      title: videoInfo.title === '[Video title appears here]' ? 'New Video Download' : videoInfo.title,
-      url,
-      mode,
-      quality: mode === 'audio' ? 'Audio' : quality,
-      format,
-      saveDir,
-    });
+  const handleDownload = async () => {
+    if (!url.trim()) {
+      setErrorMsg('Please paste a video URL before starting a download.');
+      return;
+    }
+    setErrorMsg('');
+    try {
+      await onAddDownload({
+        title: videoInfo.analyzed ? videoInfo.title : url.trim(),
+        url: url.trim(),
+        mode,
+        quality: mode === 'audio' ? 'Audio' : quality,
+        format,
+        saveDir,
+      });
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
   };
 
   const handlePickFolder = async () => {
@@ -90,6 +104,9 @@ export default function DownloadPage({
   };
 
   const formatOptions = mode === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS;
+  const qualityOptions = videoInfo.analyzed
+    ? ['Best available', ...videoInfo.resolutions.filter((r) => r !== 'Best available')]
+    : DEFAULT_QUALITIES;
 
   return (
     <div className="page-container">
@@ -100,13 +117,15 @@ export default function DownloadPage({
           className="text-input url-input"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste video URL..."
+          placeholder="https://www.youtube.com/watch?v=..."
           aria-label="Video URL"
         />
         <button type="submit" className="btn btn-primary analyze-btn" disabled={analyzing}>
           {analyzing ? 'Analyzing...' : 'Analyze'}
         </button>
       </form>
+
+      {errorMsg && <div className="toast error">{errorMsg}</div>}
 
       {/* Video Info Card */}
       <div className="card video-info-card">
@@ -166,7 +185,7 @@ export default function DownloadPage({
               onChange={(e) => setQuality(e.target.value)}
               disabled={mode === 'audio'}
             >
-              {VIDEO_QUALITIES.map((q) => (
+              {qualityOptions.map((q) => (
                 <option key={q} value={q}>
                   {q}
                 </option>
@@ -226,7 +245,9 @@ export default function DownloadPage({
         <h3 className="section-title">Queue</h3>
         <div className="queue-list" style={{ marginTop: 10 }}>
           {queue.length === 0 ? (
-            <div className="card empty-state">No downloads in queue.</div>
+            <div className="card empty-state">
+              No downloads in queue. Paste a URL above and click Download to begin.
+            </div>
           ) : (
             queue.map((item) => (
               <QueueCard

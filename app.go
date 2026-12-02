@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"YoutubeDownloader/internal/config"
+	"YoutubeDownloader/internal/downloader"
 	"YoutubeDownloader/internal/models"
 	"YoutubeDownloader/internal/tools"
 
@@ -18,6 +19,7 @@ import (
 type App struct {
 	ctx        context.Context
 	cfgManager *config.Manager
+	dlManager  *downloader.Manager
 
 	toolsMu    sync.RWMutex
 	toolStatus models.ToolsStatus
@@ -28,7 +30,7 @@ func NewApp() *App {
 	return &App{}
 }
 
-// startup is called when the app starts. It initializes configuration and detects external tools.
+// startup is called when the app starts. It initializes configuration, download manager, and detects external tools.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -37,6 +39,21 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogWarningf(ctx, "Failed to load config, using defaults: %v", err)
 	}
 	a.cfgManager = mgr
+
+	a.dlManager = downloader.NewManager(
+		mgr,
+		func(items []models.QueueItem) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "queue:updated", items)
+			}
+		},
+		func(items []models.HistoryItem) {
+			if a.ctx != nil {
+				runtime.EventsEmit(a.ctx, "history:updated", items)
+			}
+		},
+	)
+	a.dlManager.SetContext(ctx)
 
 	a.RefreshToolStatus()
 }
@@ -125,6 +142,86 @@ func (a *App) RefreshToolStatus() models.ToolsStatus {
 	return status
 }
 
+// AnalyzeURL extracts video metadata and available streams using yt-dlp.
+func (a *App) AnalyzeURL(rawURL string) (models.VideoInfo, error) {
+	cfg := a.GetConfig()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return downloader.AnalyzeURL(ctx, cfg.YtDlpPath, rawURL)
+}
+
+// StartDownload enqueues a new download job and begins processing it.
+func (a *App) StartDownload(req models.DownloadRequest) (models.QueueItem, error) {
+	return a.dlManager.Enqueue(req)
+}
+
+// GetQueue returns the current download queue.
+func (a *App) GetQueue() []models.QueueItem {
+	if a.dlManager == nil {
+		return []models.QueueItem{}
+	}
+	return a.dlManager.GetQueue()
+}
+
+// CancelDownload stops an active or waiting download.
+func (a *App) CancelDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Cancel(id)
+	}
+}
+
+// RetryDownload retries a failed download.
+func (a *App) RetryDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Retry(id)
+	}
+}
+
+// RemoveQueueItem removes an item from the queue.
+func (a *App) RemoveQueueItem(id string) {
+	if a.dlManager != nil {
+		a.dlManager.RemoveQueueItem(id)
+	}
+}
+
+// RetryAllFailed retries all failed items in the queue.
+func (a *App) RetryAllFailed() {
+	if a.dlManager != nil {
+		a.dlManager.RetryAllFailed()
+	}
+}
+
+// ClearCompleted clears all completed items from the queue.
+func (a *App) ClearCompleted() {
+	if a.dlManager != nil {
+		a.dlManager.ClearCompleted()
+	}
+}
+
+// GetHistory returns the persisted download history.
+func (a *App) GetHistory() []models.HistoryItem {
+	if a.dlManager == nil {
+		return []models.HistoryItem{}
+	}
+	return a.dlManager.GetHistory()
+}
+
+// RemoveHistoryItem deletes one entry from download history.
+func (a *App) RemoveHistoryItem(id string) {
+	if a.dlManager != nil {
+		a.dlManager.RemoveHistoryItem(id)
+	}
+}
+
+// ClearHistory deletes all download history entries.
+func (a *App) ClearHistory() {
+	if a.dlManager != nil {
+		a.dlManager.ClearHistory()
+	}
+}
+
 // OpenFolder opens the specified directory in the OS file manager.
 func (a *App) OpenFolder(path string) error {
 	if path == "" {
@@ -142,6 +239,24 @@ func (a *App) OpenFolder(path string) error {
 		cmd = exec.Command("open", path)
 	default:
 		cmd = exec.Command("xdg-open", path)
+	}
+	return cmd.Start()
+}
+
+// OpenFile opens a downloaded media file with the OS default application.
+func (a *App) OpenFile(filePath string) error {
+	if filePath == "" {
+		return nil
+	}
+	var cmd *exec.Cmd
+	switch goruntime.GOOS {
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "", filePath)
+		tools.ConfigureCmd(cmd)
+	case "darwin":
+		cmd = exec.Command("open", filePath)
+	default:
+		cmd = exec.Command("xdg-open", filePath)
 	}
 	return cmd.Start()
 }

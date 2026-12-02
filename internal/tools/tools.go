@@ -105,7 +105,11 @@ func resolveExecutable(defaultName, customPath string) (string, error) {
 
 	found, err := exec.LookPath(defaultName)
 	if err != nil {
-		return "", fmt.Errorf("%s not found in system PATH", defaultName)
+		if fallback := findFallbackExecutable(defaultName); fallback != "" {
+			found = fallback
+		} else {
+			return "", fmt.Errorf("%s not found in system PATH or standard Windows install folders", defaultName)
+		}
 	}
 	abs, err := filepath.Abs(found)
 	if err == nil {

@@ -72,3 +72,13 @@ type HistoryItem struct {
 	Status    string `json:"status"` // "completed" | "failed"
 	CreatedAt string `json:"createdAt"`
 }
+
+// DownloadRequest describes a new download job requested by the frontend.
+type DownloadRequest struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Mode    string `json:"mode"` // "video" | "audio"
+	Quality string `json:"quality"`
+	Format  string `json:"format"`
+	SaveDir string `json:"saveDir"`
+}

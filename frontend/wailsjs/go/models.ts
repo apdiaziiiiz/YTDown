@@ -30,6 +30,94 @@ export namespace models {
 	        this.checkClipboard = source["checkClipboard"];
 	    }
 	}
+	export class DownloadRequest {
+	    title: string;
+	    url: string;
+	    mode: string;
+	    quality: string;
+	    format: string;
+	    saveDir: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DownloadRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.title = source["title"];
+	        this.url = source["url"];
+	        this.mode = source["mode"];
+	        this.quality = source["quality"];
+	        this.format = source["format"];
+	        this.saveDir = source["saveDir"];
+	    }
+	}
+	export class HistoryItem {
+	    id: string;
+	    title: string;
+	    url: string;
+	    format: string;
+	    quality: string;
+	    fileSize: string;
+	    filePath: string;
+	    saveDir: string;
+	    status: string;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HistoryItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.url = source["url"];
+	        this.format = source["format"];
+	        this.quality = source["quality"];
+	        this.fileSize = source["fileSize"];
+	        this.filePath = source["filePath"];
+	        this.saveDir = source["saveDir"];
+	        this.status = source["status"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class QueueItem {
+	    id: string;
+	    title: string;
+	    url: string;
+	    mode: string;
+	    quality: string;
+	    format: string;
+	    saveDir: string;
+	    status: string;
+	    progress: number;
+	    speed: string;
+	    eta: string;
+	    statusText: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new QueueItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.url = source["url"];
+	        this.mode = source["mode"];
+	        this.quality = source["quality"];
+	        this.format = source["format"];
+	        this.saveDir = source["saveDir"];
+	        this.status = source["status"];
+	        this.progress = source["progress"];
+	        this.speed = source["speed"];
+	        this.eta = source["eta"];
+	        this.statusText = source["statusText"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ToolInfo {
 	    name: string;
 	    available: boolean;
@@ -81,6 +169,34 @@ export namespace models {
 		    }
 		    return a;
 		}
+	}
+	export class VideoInfo {
+	    id: string;
+	    url: string;
+	    title: string;
+	    channel: string;
+	    duration: string;
+	    thumbnail: string;
+	    resolutions: string[];
+	    hasAudioStreams: boolean;
+	    supportedFormats: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new VideoInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.channel = source["channel"];
+	        this.duration = source["duration"];
+	        this.thumbnail = source["thumbnail"];
+	        this.resolutions = source["resolutions"];
+	        this.hasAudioStreams = source["hasAudioStreams"];
+	        this.supportedFormats = source["supportedFormats"];
+	    }
 	}
 
 }

@@ -15,82 +15,23 @@ import {
   selectDownloadDirectory,
   getToolStatus,
   refreshToolStatus,
+  analyzeURL,
+  startDownload,
+  getQueue,
+  cancelDownload,
+  retryDownload,
+  removeQueueItem,
+  retryAllFailed,
+  clearCompleted,
+  getHistory,
+  removeHistoryItem,
+  clearHistory,
   openFolder,
+  openFile,
   onToolsUpdated,
+  onQueueUpdated,
+  onHistoryUpdated,
 } from './services/wailsBridge';
-
-const INITIAL_QUEUE = [
-  {
-    id: 'q-1',
-    title: '[Video title 1]',
-    url: 'https://example.com/watch?v=1',
-    mode: 'video',
-    quality: '1080p',
-    format: 'MP4',
-    saveDir: '',
-    status: 'downloading',
-    progress: 64,
-    speed: '8.4 MB/s',
-    eta: '00:42',
-    statusText: '',
-    error: '',
-  },
-  {
-    id: 'q-2',
-    title: '[Video title 2]',
-    url: 'https://example.com/watch?v=2',
-    mode: 'audio',
-    quality: 'Audio',
-    format: 'MP3',
-    saveDir: '',
-    status: 'processing',
-    progress: 100,
-    speed: '',
-    eta: '',
-    statusText: 'Processing... merging with FFmpeg',
-    error: '',
-  },
-  {
-    id: 'q-3',
-    title: '[Video title 3]',
-    url: 'https://example.com/watch?v=3',
-    mode: 'video',
-    quality: '720p',
-    format: 'MP4',
-    saveDir: '',
-    status: 'failed',
-    progress: 0,
-    speed: '',
-    eta: '',
-    statusText: '',
-    error: 'Connection problem. Check your internet.',
-  },
-];
-
-const INITIAL_HISTORY = [
-  {
-    id: 'h-1',
-    title: 'Sample Documentary — 4K HDR',
-    url: 'https://example.com/watch?v=sample1',
-    format: 'MP4',
-    quality: '1080p',
-    fileSize: '248 MB',
-    saveDir: '',
-    status: 'completed',
-    createdAt: 'Today, 17:40',
-  },
-  {
-    id: 'h-2',
-    title: 'Lo-Fi Study Session Mix',
-    url: 'https://example.com/watch?v=sample2',
-    format: 'MP3',
-    quality: 'Audio',
-    fileSize: '42 MB',
-    saveDir: '',
-    status: 'completed',
-    createdAt: 'Yesterday, 21:15',
-  },
-];
 
 export default function App() {
   const [activePage, setActivePage] = useState('download');
@@ -100,38 +41,44 @@ export default function App() {
     ytDlp: { name: 'yt-dlp', available: false, version: '', path: '' },
     ffmpeg: { name: 'FFmpeg', available: false, version: '', path: '' },
   });
-  const [queue, setQueue] = useState(INITIAL_QUEUE);
-  const [history, setHistory] = useState(INITIAL_HISTORY);
+  const [queue, setQueue] = useState([]);
+  const [history, setHistory] = useState([]);
 
   useEffect(() => {
     let active = true;
 
     async function init() {
-      const [cfg, cfgPath, toolStatus] = await Promise.all([
+      const [cfg, cfgPath, toolStatus, initialQueue, initialHistory] = await Promise.all([
         getConfig(),
         getConfigPath(),
         getToolStatus(),
+        getQueue(),
+        getHistory(),
       ]);
       if (!active) return;
       setConfig(cfg);
       setConfigPath(cfgPath);
       setTools(toolStatus);
-      setQueue((prev) =>
-        prev.map((q) => (q.saveDir ? q : { ...q, saveDir: cfg.downloadDir }))
-      );
-      setHistory((prev) =>
-        prev.map((h) => (h.saveDir ? h : { ...h, saveDir: cfg.downloadDir }))
-      );
+      setQueue(initialQueue || []);
+      setHistory(initialHistory || []);
     }
 
     init();
-    const unsub = onToolsUpdated((updated) => {
+    const unsubTools = onToolsUpdated((updated) => {
       if (active && updated) setTools(updated);
+    });
+    const unsubQueue = onQueueUpdated((updated) => {
+      if (active && Array.isArray(updated)) setQueue(updated);
+    });
+    const unsubHistory = onHistoryUpdated((updated) => {
+      if (active && Array.isArray(updated)) setHistory(updated);
     });
 
     return () => {
       active = false;
-      if (typeof unsub === 'function') unsub();
+      if (typeof unsubTools === 'function') unsubTools();
+      if (typeof unsubQueue === 'function') unsubQueue();
+      if (typeof unsubHistory === 'function') unsubHistory();
     };
   }, []);
 
@@ -162,66 +109,12 @@ export default function App() {
     return updated;
   };
 
-  const handleAddDownload = (payload) => {
-    const newItem = {
-      id: `q-${Date.now()}`,
-      title: payload.title,
-      url: payload.url,
-      mode: payload.mode,
-      quality: payload.quality,
-      format: payload.format,
-      saveDir: payload.saveDir || config?.downloadDir || '',
-      status: 'waiting',
-      progress: 0,
-      speed: '',
-      eta: '',
-      statusText: '',
-      error: '',
-    };
-    setQueue((prev) => [newItem, ...prev]);
+  const handleAddDownload = async (payload) => {
+    await startDownload(payload);
   };
 
-  const handleCancelQueueItem = (id) => {
-    setQueue((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  const handleRetryQueueItem = (id) => {
-    setQueue((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              status: 'downloading',
-              progress: 12,
-              speed: '5.2 MB/s',
-              eta: '01:05',
-              error: '',
-            }
-          : item
-      )
-    );
-  };
-
-  const handleRemoveQueueItem = (id) => {
-    setQueue((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  const handleRetryAllFailed = () => {
-    setQueue((prev) =>
-      prev.map((item) =>
-        item.status === 'failed'
-          ? { ...item, status: 'waiting', error: '', progress: 0 }
-          : item
-      )
-    );
-  };
-
-  const handleClearCompleted = () => {
-    setQueue((prev) => prev.filter((item) => item.status !== 'completed'));
-  };
-
-  const handleRedownload = (histItem) => {
-    handleAddDownload({
+  const handleRedownload = async (histItem) => {
+    await startDownload({
       title: histItem.title,
       url: histItem.url,
       mode: histItem.quality === 'Audio' ? 'audio' : 'video',
@@ -251,10 +144,11 @@ export default function App() {
               config={config}
               queue={queue}
               onBrowseDir={selectDownloadDirectory}
+              onAnalyzeUrl={analyzeURL}
               onAddDownload={handleAddDownload}
-              onCancelQueueItem={handleCancelQueueItem}
-              onRetryQueueItem={handleRetryQueueItem}
-              onRemoveQueueItem={handleRemoveQueueItem}
+              onCancelQueueItem={cancelDownload}
+              onRetryQueueItem={retryDownload}
+              onRemoveQueueItem={removeQueueItem}
               onOpenFolder={openFolder}
             />
           )}
@@ -262,11 +156,11 @@ export default function App() {
           {activePage === 'queue' && (
             <QueuePage
               queue={queue}
-              onCancel={handleCancelQueueItem}
-              onRetry={handleRetryQueueItem}
-              onRemove={handleRemoveQueueItem}
-              onRetryAllFailed={handleRetryAllFailed}
-              onClearCompleted={handleClearCompleted}
+              onCancel={cancelDownload}
+              onRetry={retryDownload}
+              onRemove={removeQueueItem}
+              onRetryAllFailed={retryAllFailed}
+              onClearCompleted={clearCompleted}
               onOpenFolder={openFolder}
             />
           )}
@@ -274,11 +168,10 @@ export default function App() {
           {activePage === 'history' && (
             <HistoryPage
               history={history}
+              onOpenFile={openFile}
               onOpenFolder={openFolder}
-              onRemoveHistoryItem={(id) =>
-                setHistory((prev) => prev.filter((item) => item.id !== id))
-              }
-              onClearHistory={() => setHistory([])}
+              onRemoveHistoryItem={removeHistoryItem}
+              onClearHistory={clearHistory}
               onRedownload={handleRedownload}
             />
           )}

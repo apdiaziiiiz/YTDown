@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 export default function HistoryPage({
   history,
+  onOpenFile,
   onOpenFolder,
   onRemoveHistoryItem,
   onClearHistory,
@@ -27,7 +28,7 @@ export default function HistoryPage({
         <div>
           <h1 className="page-heading">History</h1>
           <p className="page-subheading">
-            Completed and failed downloads with quick folder access.
+            Completed and failed downloads with quick file and folder access.
           </p>
         </div>
         <button
@@ -88,6 +89,15 @@ export default function HistoryPage({
                 </div>
               </div>
               <div className="history-actions">
+                {item.status === 'completed' && item.filePath && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onOpenFile(item.filePath)}
+                  >
+                    Open File
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
