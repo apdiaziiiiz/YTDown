@@ -16,9 +16,22 @@ import {
   selectDownloadDirectory,
   getToolStatus,
   refreshToolStatus,
-  analyzeURL,
+  analyzeLink,
   startDownload,
+  startPlaylistDownload,
   getQueue,
+  getPlaylistQueue,
+  movePlaylistQueueItem,
+  pausePlaylist,
+  resumePlaylist,
+  cancelPlaylist,
+  pausePlaylistItem,
+  resumePlaylistItem,
+  cancelPlaylistItem,
+  retryPlaylistItem,
+  retryPlaylistFailed,
+  clearCompletedPlaylists,
+  clearPlaylistQueue,
   cancelDownload,
   pauseDownload,
   resumeDownload,
@@ -27,8 +40,12 @@ import {
   retryAllFailed,
   clearCompleted,
   getHistory,
+  getPlaylistHistory,
   removeHistoryItem,
   clearHistory,
+  removePlaylistHistoryItem,
+  clearPlaylistHistory,
+  retryPlaylistHistoryFailed,
   openFolder,
   openFile,
   checkToolUpdates,
@@ -36,6 +53,8 @@ import {
   onToolsUpdated,
   onQueueUpdated,
   onHistoryUpdated,
+  onPlaylistQueueUpdated,
+  onPlaylistHistoryUpdated,
   onClipboardUrl,
   windowClose,
   confirmCloseAndQuit,
@@ -50,7 +69,9 @@ export default function App() {
     ffmpeg: { name: 'FFmpeg', available: false, version: '', path: '' },
   });
   const [queue, setQueue] = useState([]);
+  const [playlistQueue, setPlaylistQueue] = useState([]);
   const [history, setHistory] = useState([]);
+  const [playlistHistory, setPlaylistHistory] = useState([]);
   const [clipboardUrl, setClipboardUrl] = useState('');
   const [notifications, setNotifications] = useState([]);
   const [showCloseModal, setShowCloseModal] = useState(false);
@@ -69,13 +90,15 @@ export default function App() {
     let active = true;
 
     async function init() {
-      const [cfg, cfgPath, toolStatus, initialQueue, initialHistory, initialClip] =
+      const [cfg, cfgPath, toolStatus, initialQueue, initialPlQueue, initialHistory, initialPlHistory, initialClip] =
         await Promise.all([
           getConfig(),
           getConfigPath(),
           getToolStatus(),
           getQueue(),
+          getPlaylistQueue(),
           getHistory(),
+          getPlaylistHistory(),
           checkClipboardURL(),
         ]);
       if (!active) return;
@@ -83,7 +106,9 @@ export default function App() {
       setConfigPath(cfgPath);
       setTools(toolStatus);
       setQueue(initialQueue || []);
+      setPlaylistQueue(initialPlQueue || []);
       setHistory(initialHistory || []);
+      setPlaylistHistory(initialPlHistory || []);
       if (cfg?.checkClipboard && initialClip) {
         setClipboardUrl(initialClip);
       }
@@ -112,6 +137,12 @@ export default function App() {
     const unsubHistory = onHistoryUpdated((updated) => {
       if (active && Array.isArray(updated)) setHistory(updated);
     });
+    const unsubPlQueue = onPlaylistQueueUpdated((updated) => {
+      if (active && Array.isArray(updated)) setPlaylistQueue(updated);
+    });
+    const unsubPlHistory = onPlaylistHistoryUpdated((updated) => {
+      if (active && Array.isArray(updated)) setPlaylistHistory(updated);
+    });
     const unsubClip = onClipboardUrl((detectedUrl) => {
       if (active && detectedUrl) setClipboardUrl(detectedUrl);
     });
@@ -121,6 +152,8 @@ export default function App() {
       if (typeof unsubTools === 'function') unsubTools();
       if (typeof unsubQueue === 'function') unsubQueue();
       if (typeof unsubHistory === 'function') unsubHistory();
+      if (typeof unsubPlQueue === 'function') unsubPlQueue();
+      if (typeof unsubPlHistory === 'function') unsubPlHistory();
       if (typeof unsubClip === 'function') unsubClip();
     };
   }, []);
@@ -156,6 +189,15 @@ export default function App() {
     await startDownload(payload);
   };
 
+  const handleAddPlaylistDownload = async (payload) => {
+    await startPlaylistDownload(payload);
+  };
+
+  const handleRetryPlaylistHistoryFailed = async (histId) => {
+    await retryPlaylistHistoryFailed(histId);
+    setActivePage('queue');
+  };
+
   const handleRedownload = async (histItem) => {
     await startDownload({
       title: histItem.title,
@@ -168,9 +210,9 @@ export default function App() {
     setActivePage('queue');
   };
 
-  const activeDownloadCount = queue.filter(
-    (q) => q.status === 'downloading' || q.status === 'processing'
-  ).length;
+  const activeDownloadCount =
+    queue.filter((q) => q.status === 'downloading' || q.status === 'processing').length +
+    playlistQueue.filter((pl) => pl.status === 'downloading').length;
 
   const handleCloseRequest = () => {
     if (activeDownloadCount > 0) {
@@ -196,7 +238,7 @@ export default function App() {
         <Sidebar
           activePage={activePage}
           onNavigate={setActivePage}
-          queueCount={queue.length}
+          queueCount={queue.length + playlistQueue.length}
         />
 
         <main className="main-content">
@@ -204,16 +246,27 @@ export default function App() {
             <DownloadPage
               config={config}
               queue={queue}
+              playlistQueue={playlistQueue}
               clipboardUrl={clipboardUrl}
               onDismissClipboard={() => setClipboardUrl('')}
               onBrowseDir={selectDownloadDirectory}
-              onAnalyzeUrl={analyzeURL}
+              onAnalyzeUrl={analyzeLink}
               onAddDownload={handleAddDownload}
+              onAddPlaylistDownload={handleAddPlaylistDownload}
               onPauseQueueItem={pauseDownload}
               onResumeQueueItem={resumeDownload}
               onCancelQueueItem={cancelDownload}
               onRetryQueueItem={retryDownload}
               onRemoveQueueItem={removeQueueItem}
+              onMovePlaylistQueueItem={movePlaylistQueueItem}
+              onPausePlaylist={pausePlaylist}
+              onResumePlaylist={resumePlaylist}
+              onCancelPlaylist={cancelPlaylist}
+              onRetryPlaylistFailed={retryPlaylistFailed}
+              onPausePlaylistItem={pausePlaylistItem}
+              onResumePlaylistItem={resumePlaylistItem}
+              onCancelPlaylistItem={cancelPlaylistItem}
+              onRetryPlaylistItem={retryPlaylistItem}
               onOpenFolder={openFolder}
             />
           )}
@@ -221,6 +274,7 @@ export default function App() {
           {activePage === 'queue' && (
             <QueuePage
               queue={queue}
+              playlistQueue={playlistQueue}
               onPause={pauseDownload}
               onResume={resumeDownload}
               onCancel={cancelDownload}
@@ -228,6 +282,17 @@ export default function App() {
               onRemove={removeQueueItem}
               onRetryAllFailed={retryAllFailed}
               onClearCompleted={clearCompleted}
+              onMovePlaylistQueueItem={movePlaylistQueueItem}
+              onPausePlaylist={pausePlaylist}
+              onResumePlaylist={resumePlaylist}
+              onCancelPlaylist={cancelPlaylist}
+              onRetryPlaylistFailed={retryPlaylistFailed}
+              onPausePlaylistItem={pausePlaylistItem}
+              onResumePlaylistItem={resumePlaylistItem}
+              onCancelPlaylistItem={cancelPlaylistItem}
+              onRetryPlaylistItem={retryPlaylistItem}
+              onClearCompletedPlaylists={clearCompletedPlaylists}
+              onClearPlaylistQueue={clearPlaylistQueue}
               onOpenFolder={openFolder}
             />
           )}
@@ -235,11 +300,15 @@ export default function App() {
           {activePage === 'history' && (
             <HistoryPage
               history={history}
+              playlistHistory={playlistHistory}
               onOpenFile={openFile}
               onOpenFolder={openFolder}
               onRemoveHistoryItem={removeHistoryItem}
               onClearHistory={clearHistory}
               onRedownload={handleRedownload}
+              onRemovePlaylistHistoryItem={removePlaylistHistoryItem}
+              onClearPlaylistHistory={clearPlaylistHistory}
+              onRetryPlaylistHistoryFailed={handleRetryPlaylistHistoryFailed}
             />
           )}
 

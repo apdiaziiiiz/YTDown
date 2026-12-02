@@ -64,6 +64,14 @@ func (a *App) startup(ctx context.Context) {
 			a.emit("history:updated", items)
 		},
 	)
+	a.dlManager.SetPlaylistCallbacks(
+		func(items []models.PlaylistQueue) {
+			a.emit("playlist_queue:updated", items)
+		},
+		func(items []models.PlaylistHistoryItem) {
+			a.emit("playlist_history:updated", items)
+		},
+	)
 	a.dlManager.SetContext(ctx)
 
 	a.RefreshToolStatus()
@@ -209,6 +217,136 @@ func (a *App) AnalyzeURL(rawURL string) (models.VideoInfo, error) {
 		ctx = context.Background()
 	}
 	return downloader.AnalyzeURL(ctx, cfg.YtDlpPath, rawURL)
+}
+
+// AnalyzeLink automatically detects whether rawURL is a single video or a playlist and returns metadata.
+func (a *App) AnalyzeLink(rawURL string) (models.AnalyzeResult, error) {
+	cfg := a.GetConfig()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return downloader.AnalyzeLink(ctx, cfg.YtDlpPath, rawURL)
+}
+
+// StartPlaylistDownload enqueues a playlist download job into the playlist queue.
+func (a *App) StartPlaylistDownload(req models.PlaylistDownloadRequest) (models.PlaylistQueue, error) {
+	return a.dlManager.EnqueuePlaylist(req)
+}
+
+// GetPlaylistQueue returns the current playlist queue.
+func (a *App) GetPlaylistQueue() []models.PlaylistQueue {
+	if a.dlManager == nil {
+		return []models.PlaylistQueue{}
+	}
+	return a.dlManager.GetPlaylistQueue()
+}
+
+// MovePlaylistQueueItem moves a playlist up or down in the queue.
+func (a *App) MovePlaylistQueueItem(plID, direction string) {
+	if a.dlManager != nil {
+		a.dlManager.MovePlaylistQueueItem(plID, direction)
+	}
+}
+
+// PausePlaylist pauses an active or waiting playlist.
+func (a *App) PausePlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.PausePlaylist(plID)
+	}
+}
+
+// ResumePlaylist resumes a paused playlist.
+func (a *App) ResumePlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.ResumePlaylist(plID)
+	}
+}
+
+// CancelPlaylist stops and removes a playlist from the queue.
+func (a *App) CancelPlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.CancelPlaylist(plID)
+	}
+}
+
+// PausePlaylistItem pauses a single video inside a playlist.
+func (a *App) PausePlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.PausePlaylistItem(plID, itemID)
+	}
+}
+
+// ResumePlaylistItem resumes a single video inside a playlist.
+func (a *App) ResumePlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.ResumePlaylistItem(plID, itemID)
+	}
+}
+
+// CancelPlaylistItem cancels a single video inside a playlist.
+func (a *App) CancelPlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.CancelPlaylistItem(plID, itemID)
+	}
+}
+
+// RetryPlaylistItem retries a failed or cancelled video inside a playlist.
+func (a *App) RetryPlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.RetryPlaylistItem(plID, itemID)
+	}
+}
+
+// RetryPlaylistFailed retries all failed videos inside a queued playlist.
+func (a *App) RetryPlaylistFailed(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.RetryPlaylistFailed(plID)
+	}
+}
+
+// ClearCompletedPlaylists removes completed playlists from the queue.
+func (a *App) ClearCompletedPlaylists() {
+	if a.dlManager != nil {
+		a.dlManager.ClearCompletedPlaylists()
+	}
+}
+
+// ClearPlaylistQueue clears all playlists from the queue.
+func (a *App) ClearPlaylistQueue() {
+	if a.dlManager != nil {
+		a.dlManager.ClearPlaylistQueue()
+	}
+}
+
+// GetPlaylistHistory returns persisted playlist download history.
+func (a *App) GetPlaylistHistory() []models.PlaylistHistoryItem {
+	if a.dlManager == nil {
+		return []models.PlaylistHistoryItem{}
+	}
+	return a.dlManager.GetPlaylistHistory()
+}
+
+// RemovePlaylistHistoryItem deletes one entry from playlist history.
+func (a *App) RemovePlaylistHistoryItem(id string) {
+	if a.dlManager != nil {
+		a.dlManager.RemovePlaylistHistoryItem(id)
+	}
+}
+
+// ClearPlaylistHistory deletes all playlist history entries.
+func (a *App) ClearPlaylistHistory() {
+	if a.dlManager != nil {
+		a.dlManager.ClearPlaylistHistory()
+	}
+}
+
+// RetryPlaylistHistoryFailed re-enqueues failed videos from a playlist history entry.
+func (a *App) RetryPlaylistHistoryFailed(histID string) (models.PlaylistQueue, error) {
+	if a.dlManager == nil {
+		return models.PlaylistQueue{}, nil
+	}
+	return a.dlManager.RetryPlaylistHistoryFailed(histID)
 }
 
 // StartDownload enqueues a new download job and begins processing it.

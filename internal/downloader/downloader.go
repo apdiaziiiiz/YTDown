@@ -135,41 +135,63 @@ func AnalyzeURL(ctx context.Context, ytDlpPath, rawURL string) (models.VideoInfo
 
 // Manager coordinates concurrent yt-dlp downloads, queue state, and persistent history.
 type Manager struct {
-	mu              sync.Mutex
-	ctx             context.Context
-	cfgMgr          *config.Manager
-	queue           []*models.QueueItem
-	history         []models.HistoryItem
-	cancels         map[string]context.CancelFunc
-	doneChans       map[string]chan struct{}
-	destPaths       map[string]string
-	lastEmit        map[string]time.Time
-	historyPath     string
-	onQueueChange   func([]models.QueueItem)
-	onHistoryChange func([]models.HistoryItem)
+	mu                     sync.Mutex
+	ctx                    context.Context
+	cfgMgr                 *config.Manager
+	queue                  []*models.QueueItem
+	history                []models.HistoryItem
+	playlistQueue          []*models.PlaylistQueue
+	playlistHistory        []models.PlaylistHistoryItem
+	cancels                map[string]context.CancelFunc
+	doneChans              map[string]chan struct{}
+	destPaths              map[string]string
+	lastEmit               map[string]time.Time
+	plLastEmit             map[string]time.Time
+	historyPath            string
+	playlistQueuePath      string
+	playlistHistoryPath    string
+	onQueueChange          func([]models.QueueItem)
+	onHistoryChange        func([]models.HistoryItem)
+	onPlaylistQueueChange  func([]models.PlaylistQueue)
+	onPlaylistHistoryChange func([]models.PlaylistHistoryItem)
 }
 
-// NewManager creates a download Manager and loads persisted history.
+// NewManager creates a download Manager and loads persisted history and playlist state.
 func NewManager(cfgMgr *config.Manager, onQueueChange func([]models.QueueItem), onHistoryChange func([]models.HistoryItem)) *Manager {
 	configBase, err := os.UserConfigDir()
 	if err != nil || configBase == "" {
 		configBase = "."
 	}
-	histPath := filepath.Join(configBase, "VideoDownloader", "history.json")
+	baseDir := filepath.Join(configBase, "VideoDownloader")
+	histPath := filepath.Join(baseDir, "history.json")
+	plQueuePath := filepath.Join(baseDir, "playlist_queue.json")
+	plHistPath := filepath.Join(baseDir, "playlist_history.json")
 
 	m := &Manager{
-		ctx:             context.Background(),
-		cfgMgr:          cfgMgr,
-		cancels:         make(map[string]context.CancelFunc),
-		doneChans:       make(map[string]chan struct{}),
-		destPaths:       make(map[string]string),
-		lastEmit:        make(map[string]time.Time),
-		historyPath:     histPath,
-		onQueueChange:   onQueueChange,
-		onHistoryChange: onHistoryChange,
+		ctx:                 context.Background(),
+		cfgMgr:              cfgMgr,
+		cancels:             make(map[string]context.CancelFunc),
+		doneChans:           make(map[string]chan struct{}),
+		destPaths:           make(map[string]string),
+		lastEmit:            make(map[string]time.Time),
+		plLastEmit:          make(map[string]time.Time),
+		historyPath:         histPath,
+		playlistQueuePath:   plQueuePath,
+		playlistHistoryPath: plHistPath,
+		onQueueChange:       onQueueChange,
+		onHistoryChange:     onHistoryChange,
 	}
 	m.loadHistory()
+	m.loadPlaylistState()
 	return m
+}
+
+// SetPlaylistCallbacks registers callbacks for playlist queue and playlist history updates.
+func (m *Manager) SetPlaylistCallbacks(onQueue func([]models.PlaylistQueue), onHistory func([]models.PlaylistHistoryItem)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onPlaylistQueueChange = onQueue
+	m.onPlaylistHistoryChange = onHistory
 }
 
 // SetContext sets the application context used for child processes.
@@ -228,15 +250,23 @@ func (m *Manager) Enqueue(req models.DownloadRequest) (models.QueueItem, error) 
 		}
 	}
 
+	if strings.TrimSpace(req.PlaylistTitle) != "" {
+		folderName := SanitizeFilename(req.PlaylistTitle)
+		if filepath.Base(saveDir) != folderName {
+			saveDir = filepath.Join(saveDir, folderName)
+		}
+	}
+
 	item := &models.QueueItem{
-		ID:      fmt.Sprintf("q-%d", time.Now().UnixNano()),
-		Title:   title,
-		URL:     urlStr,
-		Mode:    mode,
-		Quality: quality,
-		Format:  format,
-		SaveDir: saveDir,
-		Status:  "waiting",
+		ID:            fmt.Sprintf("q-%d", time.Now().UnixNano()),
+		Title:         title,
+		URL:           urlStr,
+		Mode:          mode,
+		Quality:       quality,
+		Format:        format,
+		SaveDir:       saveDir,
+		PlaylistIndex: req.PlaylistIndex,
+		Status:        "waiting",
 	}
 
 	m.mu.Lock()
@@ -297,7 +327,7 @@ func (m *Manager) HasActiveDownloads() bool {
 			return true
 		}
 	}
-	return false
+	return m.hasActivePlaylistDownloadsLocked()
 }
 
 // StopActiveAndSaveFailed stops all active downloads, deletes their temporary files,
@@ -348,6 +378,7 @@ func (m *Manager) StopActiveAndSaveFailed(reason string) {
 			})
 		}
 	}
+	plTargets := m.stopActivePlaylistsAndSaveLocked("Paused because the application was closed.")
 	m.mu.Unlock()
 
 	for _, t := range targets {
@@ -361,11 +392,20 @@ func (m *Manager) StopActiveAndSaveFailed(reason string) {
 			cleanupTempFiles(t.saveDir, t.destPath)
 		}
 	}
+	for _, t := range plTargets {
+		if t.doneCh != nil {
+			select {
+			case <-t.doneCh:
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
+	}
 }
 
 // Dispatch triggers queue scheduling up to MaxConcurrentDownloads.
 func (m *Manager) Dispatch() {
 	m.dispatch()
+	m.dispatchPlaylists()
 }
 
 // Shutdown cancels all active download processes cleanly during application exit.
@@ -711,6 +751,9 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 
 func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 	outTemplate := filepath.Join(item.SaveDir, "%(title)s.%(ext)s")
+	if item.PlaylistIndex > 0 {
+		outTemplate = filepath.Join(item.SaveDir, fmt.Sprintf("%%(title)s-%d.%%(ext)s", item.PlaylistIndex))
+	}
 	args := []string{
 		"--continue",
 		"--newline",
@@ -719,6 +762,9 @@ func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 		"--no-config",
 		"-N", "4",
 		"-o", outTemplate,
+	}
+	if item.PlaylistIndex > 0 {
+		args = append(args, "--no-overwrites")
 	}
 
 	if ffmpeg.Available && ffmpeg.Path != "" {
@@ -1054,6 +1100,18 @@ func HumanizeError(raw string) string {
 		strings.Contains(lower, "not a valid url") ||
 		strings.Contains(lower, "url must start with"):
 		return "Invalid or unsupported URL. Please check the link and try again."
+
+	case strings.Contains(lower, "private playlist") ||
+		strings.Contains(lower, "this playlist is private"):
+		return "This playlist is private and cannot be accessed."
+
+	case strings.Contains(lower, "playlist does not exist") ||
+		strings.Contains(lower, "the playlist does not exist") ||
+		strings.Contains(lower, "playlist is unavailable"):
+		return "This playlist does not exist or is unavailable."
+
+	case strings.Contains(lower, "playlist is empty"):
+		return "This playlist is empty or has no available videos."
 
 	case strings.Contains(lower, "video unavailable") ||
 		strings.Contains(lower, "private video") ||

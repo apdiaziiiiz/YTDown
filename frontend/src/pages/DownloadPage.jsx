@@ -1,30 +1,52 @@
 import { useEffect, useState } from 'react';
 import QueueCard from '../components/QueueCard';
+import PlaylistQueueCard from '../components/PlaylistQueueCard';
 
-const DEFAULT_QUALITIES = ['Best available', '1080p', '720p', '480p', '360p'];
+const DEFAULT_QUALITIES = ['Best available', '2160p', '1440p', '1080p', '720p', '480p', '360p'];
 const VIDEO_FORMATS = ['MP4', 'MKV', 'WEBM'];
 const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
+
+function sanitizeFolderName(name) {
+  return (name || 'Playlist')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/[. ]+$/, '')
+    .trim() || 'Playlist';
+}
 
 export default function DownloadPage({
   config,
   queue,
+  playlistQueue = [],
   clipboardUrl,
   onDismissClipboard,
   onBrowseDir,
   onAnalyzeUrl,
   onAddDownload,
+  onAddPlaylistDownload,
   onPauseQueueItem,
   onResumeQueueItem,
   onCancelQueueItem,
   onRetryQueueItem,
   onRemoveQueueItem,
+  onMovePlaylistQueueItem,
+  onPausePlaylist,
+  onResumePlaylist,
+  onCancelPlaylist,
+  onRetryPlaylistFailed,
+  onPausePlaylistItem,
+  onResumePlaylistItem,
+  onCancelPlaylistItem,
+  onRetryPlaylistItem,
   onOpenFolder,
 }) {
   const [url, setUrl] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+
+  const [analysisType, setAnalysisType] = useState('video'); // 'video' | 'playlist'
   const [videoInfo, setVideoInfo] = useState({
-    title: 'Paste a video URL above and click Analyze',
+    title: 'Paste a video or playlist URL above and click Analyze',
     channel: 'Ready to inspect streams',
     duration: '--:--',
     resolutions: ['1080p', '720p', '480p', '360p'],
@@ -32,6 +54,10 @@ export default function DownloadPage({
     thumbnail: '',
     analyzed: false,
   });
+
+  const [playlistInfo, setPlaylistInfo] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [itemQualities, setItemQualities] = useState({});
 
   const [mode, setMode] = useState(config?.defaultMode || 'video');
   const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
@@ -63,18 +89,33 @@ export default function DownloadPage({
   const handleAnalyzeUrl = async (targetUrl) => {
     const trimmed = (targetUrl || '').trim();
     if (!trimmed) {
-      setErrorMsg('Please paste a video URL first.');
+      setErrorMsg('Please paste a video or playlist URL first.');
       return;
     }
     setErrorMsg('');
+    setInfoMsg('');
     setAnalyzing(true);
     try {
-      const info = await onAnalyzeUrl(trimmed);
-      setVideoInfo({
-        ...info,
-        resolutions: info.resolutions?.length ? info.resolutions : ['Best available'],
-        analyzed: true,
-      });
+      const result = await onAnalyzeUrl(trimmed);
+      if (result?.type === 'playlist' && result.playlist) {
+        const pl = result.playlist;
+        setAnalysisType('playlist');
+        setPlaylistInfo(pl);
+        const availIds = new Set(
+          (pl.entries || []).filter((e) => e.available).map((e) => e.index)
+        );
+        setSelectedIds(availIds);
+        setItemQualities({});
+      } else {
+        const vid = result?.video || result;
+        setAnalysisType('video');
+        setPlaylistInfo(null);
+        setVideoInfo({
+          ...vid,
+          resolutions: vid.resolutions?.length ? vid.resolutions : ['Best available'],
+          analyzed: true,
+        });
+      }
     } catch (err) {
       setErrorMsg(String(err));
     } finally {
@@ -94,12 +135,13 @@ export default function DownloadPage({
     await handleAnalyzeUrl(clipboardUrl);
   };
 
-  const handleDownload = async () => {
+  const handleDownloadSingle = async () => {
     if (!url.trim()) {
       setErrorMsg('Please paste a video URL before starting a download.');
       return;
     }
     setErrorMsg('');
+    setInfoMsg('');
     try {
       await onAddDownload({
         title: videoInfo.analyzed ? videoInfo.title : url.trim(),
@@ -114,15 +156,109 @@ export default function DownloadPage({
     }
   };
 
+  const handleDownloadPlaylist = async (downloadAll = false) => {
+    if (!playlistInfo) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    const entriesToDownload = downloadAll
+      ? playlistInfo.entries || []
+      : (playlistInfo.entries || []).filter((e) => selectedIds.has(e.index));
+
+    const availableCount = entriesToDownload.filter((e) => e.available).length;
+    if (availableCount === 0) {
+      setErrorMsg('Please select at least one available video to download.');
+      return;
+    }
+
+    try {
+      await onAddPlaylistDownload({
+        playlistId: playlistInfo.id,
+        url: playlistInfo.url || url.trim(),
+        title: playlistInfo.title,
+        thumbnail: playlistInfo.thumbnail,
+        mode,
+        quality: mode === 'audio' ? 'Audio' : quality,
+        format,
+        saveDir,
+        entries: entriesToDownload,
+      });
+      setInfoMsg(`Added "${playlistInfo.title}" (${availableCount} videos) to the playlist queue.`);
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
+
+  const handleDownloadIndividualFromPlaylist = async (entry) => {
+    if (!entry.available || !entry.url) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    const chosenQuality = itemQualities[entry.index] || (mode === 'audio' ? 'Audio' : quality);
+    const itemMode = chosenQuality === 'Audio' ? 'audio' : mode;
+    const itemFormat =
+      itemMode === 'audio'
+        ? AUDIO_FORMATS.includes(format)
+          ? format
+          : config?.defaultAudioFormat || 'MP3'
+        : VIDEO_FORMATS.includes(format)
+          ? format
+          : config?.defaultVideoFormat || 'MP4';
+
+    try {
+      await onAddDownload({
+        title: `${entry.title}-${entry.index}`,
+        url: entry.url,
+        mode: itemMode,
+        quality: itemMode === 'audio' ? 'Audio' : chosenQuality,
+        format: itemFormat,
+        saveDir,
+        playlistTitle: playlistInfo?.title || '',
+        playlistIndex: entry.index,
+      });
+      setInfoMsg(`Queued "${entry.title}" (${itemMode === 'audio' ? 'Audio' : chosenQuality}).`);
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  };
+
+  const toggleSelectEntry = (idx) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) {
+        next.delete(idx);
+      } else {
+        next.add(idx);
+      }
+      return next;
+    });
+  };
+
+  const selectAllAvailable = () => {
+    if (!playlistInfo) return;
+    setSelectedIds(
+      new Set((playlistInfo.entries || []).filter((e) => e.available).map((e) => e.index))
+    );
+  };
+
+  const deselectAll = () => {
+    setSelectedIds(new Set());
+  };
+
   const handlePickFolder = async () => {
     const picked = await onBrowseDir();
     if (picked) setSaveDir(picked);
   };
 
   const formatOptions = mode === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS;
-  const qualityOptions = videoInfo.analyzed
-    ? ['Best available', ...videoInfo.resolutions.filter((r) => r !== 'Best available')]
-    : DEFAULT_QUALITIES;
+  const qualityOptions =
+    analysisType === 'video' && videoInfo.analyzed
+      ? ['Best available', ...videoInfo.resolutions.filter((r) => r !== 'Best available')]
+      : DEFAULT_QUALITIES;
+
+  const availableEntries = (playlistInfo?.entries || []).filter((e) => e.available);
+  const selectedAvailableCount = availableEntries.filter((e) => selectedIds.has(e.index)).length;
+  const playlistSubfolder = playlistInfo
+    ? `${saveDir || config?.downloadDir || ''}${saveDir?.endsWith('\\') || saveDir?.endsWith('/') ? '' : '\\'}${sanitizeFolderName(playlistInfo.title)}`
+    : '';
 
   return (
     <div className="page-container">
@@ -133,8 +269,8 @@ export default function DownloadPage({
           className="text-input url-input"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://www.youtube.com/watch?v=..."
-          aria-label="Video URL"
+          placeholder="Paste YouTube video or playlist URL..."
+          aria-label="Video or Playlist URL"
         />
         <button type="submit" className="btn btn-primary analyze-btn" disabled={analyzing}>
           {analyzing && <span className="spinner" />}
@@ -169,30 +305,75 @@ export default function DownloadPage({
       )}
 
       {errorMsg && <div className="toast error">{errorMsg}</div>}
+      {infoMsg && <div className="toast success">{infoMsg}</div>}
 
-      {/* Video Info Card */}
-      <div className="card video-info-card">
-        <div className="video-thumb" aria-label="Video thumbnail preview">
-          {videoInfo.thumbnail ? (
-            <img src={videoInfo.thumbnail} alt={videoInfo.title} />
-          ) : (
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <circle cx="12" cy="12" r="10" />
-              <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
-            </svg>
-          )}
+      {/* Single Video Info Card */}
+      {analysisType === 'video' && (
+        <div className="card video-info-card">
+          <div className="video-thumb" aria-label="Video thumbnail preview">
+            {videoInfo.thumbnail ? (
+              <img src={videoInfo.thumbnail} alt={videoInfo.title} />
+            ) : (
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                <circle cx="12" cy="12" r="10" />
+                <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
+              </svg>
+            )}
+          </div>
+          <div className="video-meta">
+            <h2 className="video-title">{videoInfo.title}</h2>
+            <p className="video-subtitle">
+              {videoInfo.channel} · {videoInfo.duration}
+            </p>
+            <p className="video-formats">
+              Detected: {videoInfo.resolutions.join(', ')}
+              {videoInfo.hasAudioStreams ? ' · audio streams available' : ''}
+            </p>
+          </div>
         </div>
-        <div className="video-meta">
-          <h2 className="video-title">{videoInfo.title}</h2>
-          <p className="video-subtitle">
-            {videoInfo.channel} · {videoInfo.duration}
-          </p>
-          <p className="video-formats">
-            Detected: {videoInfo.resolutions.join(', ')}
-            {videoInfo.hasAudioStreams ? ' · audio streams available' : ''}
-          </p>
+      )}
+
+      {/* Playlist Header Card */}
+      {analysisType === 'playlist' && playlistInfo && (
+        <div className="card video-info-card">
+          <div className="video-thumb" aria-label="Playlist thumbnail preview">
+            {playlistInfo.thumbnail ? (
+              <img src={playlistInfo.thumbnail} alt={playlistInfo.title} />
+            ) : (
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <circle cx="4" cy="6" r="1" fill="currentColor" />
+                <circle cx="4" cy="12" r="1" fill="currentColor" />
+                <circle cx="4" cy="18" r="1" fill="currentColor" />
+              </svg>
+            )}
+          </div>
+          <div className="video-meta">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <span className="badge badge-info">Playlist</span>
+              <span className="badge badge-neutral">{playlistInfo.totalVideos} videos</span>
+              <span className="badge badge-success">{selectedAvailableCount} selected</span>
+            </div>
+            <h2 className="video-title">{playlistInfo.title}</h2>
+            <p className="video-subtitle">
+              {playlistInfo.channel} · {availableEntries.length} available
+              {playlistInfo.totalVideos > availableEntries.length
+                ? ` · ${playlistInfo.totalVideos - availableEntries.length} unavailable`
+                : ''}
+            </p>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={selectAllAvailable}>
+                Select All
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={deselectAll}>
+                Deselect All
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Download Options Card */}
       <div className="card">
@@ -277,19 +458,167 @@ export default function DownloadPage({
             </div>
           </div>
 
-          <button type="button" className="btn btn-success" onClick={handleDownload}>
-            Download
-          </button>
+          {analysisType === 'playlist' && playlistInfo ? (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-success"
+                disabled={selectedAvailableCount === 0}
+                onClick={() => handleDownloadPlaylist(false)}
+              >
+                Download Selected ({selectedAvailableCount})
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={availableEntries.length === 0}
+                onClick={() => handleDownloadPlaylist(true)}
+              >
+                Download Entire Playlist
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn btn-success" onClick={handleDownloadSingle}>
+              Download
+            </button>
+          )}
         </div>
+
+        {analysisType === 'playlist' && playlistInfo && (
+          <div className="playlist-folder-hint">
+            Playlist folder: <code>{playlistSubfolder}</code> · Files named as{' '}
+            <code>Title-1.{format.toLowerCase()}</code>
+          </div>
+        )}
       </div>
 
-      {/* Queue Section */}
+      {/* Playlist Video Selection List */}
+      {analysisType === 'playlist' && playlistInfo && (
+        <div className="card playlist-preview-card">
+          <div className="playlist-preview-toolbar">
+            <span style={{ fontWeight: 600, fontSize: 14 }}>
+              Playlist Videos ({playlistInfo.totalVideos})
+            </span>
+            <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              {selectedAvailableCount} of {availableEntries.length} available videos selected
+            </span>
+          </div>
+          <div className="playlist-preview-list">
+            {(playlistInfo.entries || []).map((entry) => {
+              const checked = selectedIds.has(entry.index);
+              const perVideoQuality =
+                itemQualities[entry.index] || (mode === 'audio' ? 'Audio' : quality);
+              return (
+                <div
+                  key={`${entry.index}-${entry.id || entry.title}`}
+                  className={`playlist-entry-row${!entry.available ? ' unavailable' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!entry.available}
+                    onChange={() => toggleSelectEntry(entry.index)}
+                    aria-label={`Select ${entry.title}`}
+                  />
+                  <span className="playlist-entry-index">#{entry.index}</span>
+                  <div className="playlist-entry-thumb">
+                    {entry.thumbnail ? (
+                      <img src={entry.thumbnail} alt={entry.title} />
+                    ) : (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                        <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
+                      </svg>
+                    )}
+                  </div>
+                  <div className="playlist-entry-info">
+                    <div className="playlist-entry-title" title={entry.title}>
+                      {entry.title}
+                    </div>
+                    <div className="playlist-entry-meta">
+                      {entry.channel && <span>{entry.channel}</span>}
+                      {entry.channel && <span>·</span>}
+                      <span>{entry.duration || '--:--'}</span>
+                    </div>
+                  </div>
+                  <span
+                    className={`badge ${
+                      entry.available ? 'badge-success' : 'badge-error'
+                    }`}
+                  >
+                    {entry.available
+                      ? 'Available'
+                      : entry.status.charAt(0).toUpperCase() + entry.status.slice(1)}
+                  </span>
+                  {entry.available && (
+                    <div className="playlist-entry-actions">
+                      <select
+                        className="select-input select-sm"
+                        value={perVideoQuality}
+                        onChange={(e) =>
+                          setItemQualities((prev) => ({
+                            ...prev,
+                            [entry.index]: e.target.value,
+                          }))
+                        }
+                        aria-label={`Quality for ${entry.title}`}
+                      >
+                        {[...DEFAULT_QUALITIES, 'Audio'].map((q) => (
+                          <option key={q} value={q}>
+                            {q}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => handleDownloadIndividualFromPlaylist(entry)}
+                      >
+                        Download
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Playlist Queue Section (if any) */}
+      {playlistQueue.length > 0 && (
+        <div>
+          <h3 className="section-title">Playlist Queue ({playlistQueue.length})</h3>
+          <div className="queue-list" style={{ marginTop: 10 }}>
+            {playlistQueue.map((pl, idx) => (
+              <PlaylistQueueCard
+                key={pl.id}
+                playlist={pl}
+                isFirst={idx === 0}
+                isLast={idx === playlistQueue.length - 1}
+                onMoveUp={(id) => onMovePlaylistQueueItem?.(id, 'up')}
+                onMoveDown={(id) => onMovePlaylistQueueItem?.(id, 'down')}
+                onPausePlaylist={onPausePlaylist}
+                onResumePlaylist={onResumePlaylist}
+                onCancelPlaylist={onCancelPlaylist}
+                onRetryPlaylistFailed={onRetryPlaylistFailed}
+                onPauseItem={onPausePlaylistItem}
+                onResumeItem={onResumePlaylistItem}
+                onCancelItem={onCancelPlaylistItem}
+                onRetryItem={onRetryPlaylistItem}
+                onOpenFolder={onOpenFolder}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Single Video Queue Section */}
       <div>
         <h3 className="section-title">Queue</h3>
         <div className="queue-list" style={{ marginTop: 10 }}>
           {queue.length === 0 ? (
             <div className="card empty-state">
-              No downloads in queue. Paste a URL above and click Download to begin.
+              No individual downloads in queue. Paste a URL above and click Download to begin.
             </div>
           ) : (
             queue.map((item) => (

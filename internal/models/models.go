@@ -54,19 +54,22 @@ type VideoInfo struct {
 
 // QueueItem represents a single download job in the queue.
 type QueueItem struct {
-	ID         string  `json:"id"`
-	Title      string  `json:"title"`
-	URL        string  `json:"url"`
-	Mode       string  `json:"mode"` // "video" | "audio"
-	Quality    string  `json:"quality"`
-	Format     string  `json:"format"`
-	SaveDir    string  `json:"saveDir"`
-	Status     string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "cancelled"
-	Progress   float64 `json:"progress"`
-	Speed      string  `json:"speed"`
-	Eta        string  `json:"eta"`
-	StatusText string  `json:"statusText"`
-	Error      string  `json:"error,omitempty"`
+	ID            string  `json:"id"`
+	Title         string  `json:"title"`
+	URL           string  `json:"url"`
+	Mode          string  `json:"mode"` // "video" | "audio"
+	Quality       string  `json:"quality"`
+	Format        string  `json:"format"`
+	SaveDir       string  `json:"saveDir"`
+	FilePath      string  `json:"filePath,omitempty"`
+	PlaylistID    string  `json:"playlistId,omitempty"`
+	PlaylistIndex int     `json:"playlistIndex,omitempty"`
+	Status        string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "cancelled"
+	Progress      float64 `json:"progress"`
+	Speed         string  `json:"speed"`
+	Eta           string  `json:"eta"`
+	StatusText    string  `json:"statusText"`
+	Error         string  `json:"error,omitempty"`
 }
 
 // HistoryItem represents a completed or failed download record.
@@ -87,10 +90,123 @@ type HistoryItem struct {
 
 // DownloadRequest describes a new download job requested by the frontend.
 type DownloadRequest struct {
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Mode    string `json:"mode"` // "video" | "audio"
-	Quality string `json:"quality"`
-	Format  string `json:"format"`
-	SaveDir string `json:"saveDir"`
+	Title         string `json:"title"`
+	URL           string `json:"url"`
+	Mode          string `json:"mode"` // "video" | "audio"
+	Quality       string `json:"quality"`
+	Format        string `json:"format"`
+	SaveDir       string `json:"saveDir"`
+	PlaylistTitle string `json:"playlistTitle,omitempty"`
+	PlaylistIndex int    `json:"playlistIndex,omitempty"`
+}
+
+// PlaylistEntry describes a single video item inside an analyzed playlist.
+type PlaylistEntry struct {
+	Index     int    `json:"index"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	URL       string `json:"url"`
+	Channel   string `json:"channel"`
+	Duration  string `json:"duration"`
+	Thumbnail string `json:"thumbnail"`
+	Status    string `json:"status"` // "available" | "unavailable" | "private" | "deleted"
+	Available bool   `json:"available"`
+}
+
+// PlaylistInfo represents metadata and entries retrieved for an analyzed playlist URL.
+type PlaylistInfo struct {
+	ID          string          `json:"id"`
+	URL         string          `json:"url"`
+	Title       string          `json:"title"`
+	Channel     string          `json:"channel"`
+	Thumbnail   string          `json:"thumbnail"`
+	TotalVideos int             `json:"totalVideos"`
+	Entries     []PlaylistEntry `json:"entries"`
+}
+
+// AnalyzeResult wraps either a single video or a playlist detected from a URL.
+type AnalyzeResult struct {
+	Type     string        `json:"type"` // "video" | "playlist"
+	Video    *VideoInfo    `json:"video,omitempty"`
+	Playlist *PlaylistInfo `json:"playlist,omitempty"`
+}
+
+// PlaylistDownloadRequest describes a request to enqueue selected or all playlist videos.
+type PlaylistDownloadRequest struct {
+	PlaylistID string          `json:"playlistId"`
+	URL        string          `json:"url"`
+	Title      string          `json:"title"`
+	Thumbnail  string          `json:"thumbnail"`
+	Mode       string          `json:"mode"` // "video" | "audio"
+	Quality    string          `json:"quality"`
+	Format     string          `json:"format"`
+	SaveDir    string          `json:"saveDir"`
+	Entries    []PlaylistEntry `json:"entries"`
+}
+
+// PlaylistQueueItem represents a single video download inside a queued playlist.
+type PlaylistQueueItem struct {
+	ID         string  `json:"id"`
+	PlaylistID string  `json:"playlistId"`
+	Index      int     `json:"index"`
+	VideoID    string  `json:"videoId"`
+	Title      string  `json:"title"`
+	URL        string  `json:"url"`
+	Duration   string  `json:"duration"`
+	Thumbnail  string  `json:"thumbnail"`
+	Mode       string  `json:"mode"`
+	Quality    string  `json:"quality"`
+	Format     string  `json:"format"`
+	SaveDir    string  `json:"saveDir"`
+	FilePath   string  `json:"filePath,omitempty"`
+	Status     string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "skipped" | "cancelled"
+	Progress   float64 `json:"progress"`
+	Speed      string  `json:"speed"`
+	Eta        string  `json:"eta"`
+	StatusText string  `json:"statusText"`
+	Error      string  `json:"error,omitempty"`
+}
+
+// PlaylistQueue represents a playlist job in the playlist queue.
+type PlaylistQueue struct {
+	ID              string              `json:"id"`
+	PlaylistID      string              `json:"playlistId"`
+	URL             string              `json:"url"`
+	Title           string              `json:"title"`
+	Thumbnail       string              `json:"thumbnail"`
+	Mode            string              `json:"mode"`
+	Quality         string              `json:"quality"`
+	Format          string              `json:"format"`
+	BaseSaveDir     string              `json:"baseSaveDir"`
+	SaveDir         string              `json:"saveDir"`
+	Status          string              `json:"status"` // "waiting" | "downloading" | "paused" | "completed" | "completed_with_errors" | "failed" | "cancelled"
+	Progress        float64             `json:"progress"`
+	TotalVideos     int                 `json:"totalVideos"`
+	CompletedVideos int                 `json:"completedVideos"`
+	FailedVideos    int                 `json:"failedVideos"`
+	SkippedVideos   int                 `json:"skippedVideos"`
+	Items           []PlaylistQueueItem `json:"items"`
+	CreatedAt       string              `json:"createdAt"`
+	Error           string              `json:"error,omitempty"`
+}
+
+// PlaylistHistoryItem represents a finished playlist download record in history.
+type PlaylistHistoryItem struct {
+	ID               string              `json:"id"`
+	PlaylistID       string              `json:"playlistId"`
+	Title            string              `json:"title"`
+	URL              string              `json:"url"`
+	Thumbnail        string              `json:"thumbnail"`
+	Mode             string              `json:"mode"`
+	Format           string              `json:"format"`
+	Quality          string              `json:"quality"`
+	SaveDir          string              `json:"saveDir"`
+	Status           string              `json:"status"` // "completed" | "completed_with_errors" | "failed" | "cancelled"
+	TotalVideos      int                 `json:"totalVideos"`
+	DownloadedVideos int                 `json:"downloadedVideos"`
+	FailedVideos     int                 `json:"failedVideos"`
+	SkippedVideos    int                 `json:"skippedVideos"`
+	Items            []PlaylistQueueItem `json:"items"`
+	CreatedAt        string              `json:"createdAt"`
+	Error            string              `json:"error,omitempty"`
 }
