@@ -87,6 +87,11 @@ export default function HistoryPage({
                   <span>{item.createdAt}</span>
                   <span>{item.saveDir}</span>
                 </div>
+                {item.status === 'failed' && item.error && (
+                  <div className="queue-error-inline" style={{ fontSize: 12.5, marginTop: 4 }}>
+                    {item.error}
+                  </div>
+                )}
               </div>
               <div className="history-actions">
                 {item.status === 'completed' && item.filePath && (

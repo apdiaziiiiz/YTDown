@@ -26,6 +26,10 @@ export function ClearHistory() {
   return window['go']['main']['App']['ClearHistory']();
 }
 
+export function ConfirmCloseAndQuit() {
+  return window['go']['main']['App']['ConfirmCloseAndQuit']();
+}
+
 export function GetConfig() {
   return window['go']['main']['App']['GetConfig']();
 }

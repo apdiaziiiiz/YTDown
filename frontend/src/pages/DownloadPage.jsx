@@ -137,6 +137,7 @@ export default function DownloadPage({
           aria-label="Video URL"
         />
         <button type="submit" className="btn btn-primary analyze-btn" disabled={analyzing}>
+          {analyzing && <span className="spinner" />}
           {analyzing ? 'Analyzing...' : 'Analyze'}
         </button>
       </form>

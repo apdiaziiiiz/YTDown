@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 import Sidebar from './components/Sidebar';
 import StatusBar from './components/StatusBar';
@@ -37,6 +37,8 @@ import {
   onQueueUpdated,
   onHistoryUpdated,
   onClipboardUrl,
+  windowClose,
+  confirmCloseAndQuit,
 } from './services/wailsBridge';
 
 export default function App() {
@@ -50,6 +52,18 @@ export default function App() {
   const [queue, setQueue] = useState([]);
   const [history, setHistory] = useState([]);
   const [clipboardUrl, setClipboardUrl] = useState('');
+  const [notifications, setNotifications] = useState([]);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closingApp, setClosingApp] = useState(false);
+  const prevStatusesRef = useRef({});
+
+  const pushNotification = (type, title, message) => {
+    const id = `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setNotifications((prev) => [...prev.slice(-2), { id, type, title, message }]);
+    setTimeout(() => {
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    }, 5000);
+  };
 
   useEffect(() => {
     let active = true;
@@ -80,7 +94,20 @@ export default function App() {
       if (active && updated) setTools(updated);
     });
     const unsubQueue = onQueueUpdated((updated) => {
-      if (active && Array.isArray(updated)) setQueue(updated);
+      if (active && Array.isArray(updated)) {
+        updated.forEach((item) => {
+          const prevStatus = prevStatusesRef.current[item.id];
+          if (prevStatus && prevStatus !== item.status) {
+            if (item.status === 'completed') {
+              pushNotification('success', 'Download completed', item.title);
+            } else if (item.status === 'failed') {
+              pushNotification('error', 'Download failed', `${item.title}: ${item.error || 'Error'}`);
+            }
+          }
+          prevStatusesRef.current[item.id] = item.status;
+        });
+        setQueue(updated);
+      }
     });
     const unsubHistory = onHistoryUpdated((updated) => {
       if (active && Array.isArray(updated)) setHistory(updated);
@@ -133,7 +160,7 @@ export default function App() {
     await startDownload({
       title: histItem.title,
       url: histItem.url,
-      mode: histItem.quality === 'Audio' ? 'audio' : 'video',
+      mode: histItem.mode || (histItem.quality === 'Audio' ? 'audio' : 'video'),
       quality: histItem.quality,
       format: histItem.format,
       saveDir: histItem.saveDir,
@@ -141,11 +168,28 @@ export default function App() {
     setActivePage('queue');
   };
 
+  const activeDownloadCount = queue.filter(
+    (q) => q.status === 'downloading' || q.status === 'processing'
+  ).length;
+
+  const handleCloseRequest = () => {
+    if (activeDownloadCount > 0) {
+      setShowCloseModal(true);
+    } else {
+      windowClose();
+    }
+  };
+
+  const handleConfirmClose = async () => {
+    setClosingApp(true);
+    await confirmCloseAndQuit();
+  };
+
   return (
     <div className="app-shell">
       <header className="app-header">
         <div className="app-title">Video Downloader</div>
-        <WindowControls />
+        <WindowControls onClose={handleCloseRequest} />
       </header>
 
       <div className="app-body">
@@ -219,6 +263,66 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {notifications.length > 0 && (
+        <div className="notifications-stack" aria-live="polite">
+          {notifications.map((n) => (
+            <div
+              key={n.id}
+              className={`notification-card${n.type === 'error' ? ' error' : ''}`}
+            >
+              <div>
+                <div style={{ fontWeight: 600 }}>{n.title}</div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{n.message}</div>
+              </div>
+              <button
+                type="button"
+                className="notification-close"
+                aria-label="Dismiss notification"
+                onClick={() =>
+                  setNotifications((prev) => prev.filter((item) => item.id !== n.id))
+                }
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showCloseModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="close-modal-title">
+          <div className="modal-card">
+            <h2 id="close-modal-title" className="modal-title">
+              Active Downloads in Progress
+            </h2>
+            <p className="modal-body">
+              You have {activeDownloadCount} active download{activeDownloadCount > 1 ? 's' : ''} running.
+              Closing now will stop the download{activeDownloadCount > 1 ? 's' : ''}, delete temporary
+              files from your download folder, and save {activeDownloadCount > 1 ? 'them' : 'it'} as failed
+              in History.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={closingApp}
+                onClick={() => setShowCloseModal(false)}
+              >
+                Keep Downloading
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={closingApp}
+                onClick={handleConfirmClose}
+              >
+                {closingApp ? 'Stopping...' : 'Stop & Close App'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <StatusBar tools={tools} queue={queue} />
     </div>

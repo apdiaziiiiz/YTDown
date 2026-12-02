@@ -81,6 +81,7 @@ export default function ToolsPage({
             disabled={checkingUpdate || !tools?.ytDlp?.available}
             onClick={handleCheckUpdates}
           >
+            {checkingUpdate && <span className="spinner" />}
             {checkingUpdate ? 'Checking Updates...' : 'Check for Updates'}
           </button>
           <button
@@ -89,6 +90,7 @@ export default function ToolsPage({
             disabled={refreshing}
             onClick={handleRefresh}
           >
+            {refreshing && <span className="spinner" />}
             {refreshing ? 'Checking...' : 'Refresh Status'}
           </button>
         </div>

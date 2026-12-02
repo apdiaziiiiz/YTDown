@@ -74,12 +74,14 @@ type HistoryItem struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	URL       string `json:"url"`
+	Mode      string `json:"mode"`
 	Format    string `json:"format"`
 	Quality   string `json:"quality"`
 	FileSize  string `json:"fileSize"`
 	FilePath  string `json:"filePath"`
 	SaveDir   string `json:"saveDir"`
 	Status    string `json:"status"` // "completed" | "failed"
+	Error     string `json:"error,omitempty"`
 	CreatedAt string `json:"createdAt"`
 }
 

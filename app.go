@@ -20,9 +20,11 @@ import (
 
 // App struct exposes backend services to the React frontend via Wails bindings.
 type App struct {
-	ctx        context.Context
-	cfgManager *config.Manager
-	dlManager  *downloader.Manager
+	ctx              context.Context
+	cfgManager       *config.Manager
+	dlManager        *downloader.Manager
+	emitFn           func(event string, data ...interface{})
+	closingConfirmed bool
 
 	toolsMu    sync.RWMutex
 	toolStatus models.ToolsStatus
@@ -33,12 +35,22 @@ func NewApp() *App {
 	return &App{}
 }
 
+func (a *App) emit(event string, data ...interface{}) {
+	if a.emitFn != nil {
+		a.emitFn(event, data...)
+		return
+	}
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, event, data...)
+	}
+}
+
 // startup is called when the app starts. It initializes configuration, download manager, and detects external tools.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
 	mgr, err := config.NewManager()
-	if err != nil {
+	if err != nil && a.emitFn == nil {
 		runtime.LogWarningf(ctx, "Failed to load config, using defaults: %v", err)
 	}
 	a.cfgManager = mgr
@@ -46,20 +58,58 @@ func (a *App) startup(ctx context.Context) {
 	a.dlManager = downloader.NewManager(
 		mgr,
 		func(items []models.QueueItem) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "queue:updated", items)
-			}
+			a.emit("queue:updated", items)
 		},
 		func(items []models.HistoryItem) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "history:updated", items)
-			}
+			a.emit("history:updated", items)
 		},
 	)
 	a.dlManager.SetContext(ctx)
 
 	a.RefreshToolStatus()
 	go a.watchClipboard()
+}
+
+// shutdown cleans up active download processes when the application exits.
+func (a *App) shutdown(_ context.Context) {
+	if a.dlManager != nil {
+		a.dlManager.Shutdown()
+	}
+}
+
+// beforeClose intercepts OS-level close requests (e.g. Alt+F4 or taskbar close)
+// when downloads are still running.
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	if a.closingConfirmed || a.dlManager == nil || !a.dlManager.HasActiveDownloads() {
+		return false
+	}
+
+	choice, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         "Active Downloads in Progress",
+		Message:       "Downloads are currently running. Closing now will stop them, delete temporary files, and save them as failed in History. Close anyway?",
+		Buttons:       []string{"Keep Downloading", "Stop & Close"},
+		DefaultButton: "Keep Downloading",
+		CancelButton:  "Keep Downloading",
+	})
+	if err != nil || choice != "Stop & Close" {
+		return true
+	}
+
+	a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
+	a.closingConfirmed = true
+	return false
+}
+
+// ConfirmCloseAndQuit stops active downloads, removes partial files, records them as failed, and quits.
+func (a *App) ConfirmCloseAndQuit() {
+	if a.dlManager != nil {
+		a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
+	}
+	a.closingConfirmed = true
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
 }
 
 // GetConfig returns the current application configuration.
@@ -147,9 +197,7 @@ func (a *App) RefreshToolStatus() models.ToolsStatus {
 	a.toolStatus = status
 	a.toolsMu.Unlock()
 
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "tools:updated", status)
-	}
+	a.emit("tools:updated", status)
 	return status
 }
 
@@ -235,7 +283,7 @@ func (a *App) watchClipboard() {
 			detected := a.CheckClipboardURL()
 			if detected != "" && detected != lastSeen {
 				lastSeen = detected
-				runtime.EventsEmit(a.ctx, "clipboard:url", detected)
+				a.emit("clipboard:url", detected)
 			}
 		}
 	}

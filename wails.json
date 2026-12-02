@@ -9,5 +9,12 @@
   "author": {
     "name": "apdiaziiiiz",
     "email": "ziizoforlearning@gmail.com"
+  },
+  "info": {
+    "companyName": "VideoDownloader",
+    "productName": "Video Downloader",
+    "productVersion": "1.0.0",
+    "copyright": "Copyright (c) 2026 VideoDownloader",
+    "comments": "Desktop video and audio downloader powered by yt-dlp and FFmpeg"
   }
 }

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestExtractSupportedVideoURL(t *testing.T) {
 	valid := []string{
@@ -27,4 +30,24 @@ func TestExtractSupportedVideoURL(t *testing.T) {
 			t.Errorf("expected empty for %q, got %q", u, got)
 		}
 	}
+}
+
+func TestAppStartupAndShutdownLifecycle(t *testing.T) {
+	app := NewApp()
+	app.emitFn = func(string, ...interface{}) {}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	app.startup(ctx)
+	cfg := app.GetConfig()
+	if cfg.DownloadDir == "" {
+		t.Fatal("expected non-empty default DownloadDir on startup")
+	}
+
+	status := app.GetToolStatus()
+	if status.YtDlp.Name != "yt-dlp" || status.Ffmpeg.Name != "FFmpeg" {
+		t.Fatalf("unexpected tool status names: %+v", status)
+	}
+
+	app.shutdown(ctx)
 }

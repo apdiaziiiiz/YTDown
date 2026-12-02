@@ -79,7 +79,7 @@ func AnalyzeURL(ctx context.Context, ytDlpPath, rawURL string) (models.VideoInfo
 		if errMsg == "" {
 			errMsg = err.Error()
 		}
-		return models.VideoInfo{}, fmt.Errorf("analysis failed: %s", errMsg)
+		return models.VideoInfo{}, fmt.Errorf("%s", HumanizeError(errMsg))
 	}
 
 	var parsed ytDlpJSON
@@ -140,6 +140,9 @@ type Manager struct {
 	queue           []*models.QueueItem
 	history         []models.HistoryItem
 	cancels         map[string]context.CancelFunc
+	doneChans       map[string]chan struct{}
+	destPaths       map[string]string
+	lastEmit        map[string]time.Time
 	historyPath     string
 	onQueueChange   func([]models.QueueItem)
 	onHistoryChange func([]models.HistoryItem)
@@ -157,6 +160,9 @@ func NewManager(cfgMgr *config.Manager, onQueueChange func([]models.QueueItem), 
 		ctx:             context.Background(),
 		cfgMgr:          cfgMgr,
 		cancels:         make(map[string]context.CancelFunc),
+		doneChans:       make(map[string]chan struct{}),
+		destPaths:       make(map[string]string),
+		lastEmit:        make(map[string]time.Time),
 		historyPath:     histPath,
 		onQueueChange:   onQueueChange,
 		onHistoryChange: onHistoryChange,
@@ -243,16 +249,23 @@ func (m *Manager) Enqueue(req models.DownloadRequest) (models.QueueItem, error) 
 	return *item, nil
 }
 
-// Cancel stops an active or waiting download and removes it from the queue.
+// Cancel stops an active or waiting download, cleans up temporary files, and removes it from the queue.
 func (m *Manager) Cancel(id string) {
 	m.mu.Lock()
+	var saveDir, destPath string
 	if cancel, ok := m.cancels[id]; ok {
 		cancel()
 		delete(m.cancels, id)
 	}
+	doneCh := m.doneChans[id]
+	destPath = m.destPaths[id]
+	delete(m.destPaths, id)
+
 	filtered := m.queue[:0]
 	for _, item := range m.queue {
-		if item.ID != id {
+		if item.ID == id {
+			saveDir = item.SaveDir
+		} else {
 			filtered = append(filtered, item)
 		}
 	}
@@ -260,13 +273,108 @@ func (m *Manager) Cancel(id string) {
 	snapshot := m.snapshotQueueLocked()
 	m.mu.Unlock()
 
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+	if saveDir != "" {
+		cleanupTempFiles(saveDir, destPath)
+	}
+
 	m.emitQueue(snapshot)
 	m.dispatch()
+}
+
+// HasActiveDownloads reports whether any download is currently downloading or processing.
+func (m *Manager) HasActiveDownloads() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, item := range m.queue {
+		if item.Status == "downloading" || item.Status == "processing" {
+			return true
+		}
+	}
+	return false
+}
+
+// StopActiveAndSaveFailed stops all active downloads, deletes their temporary files,
+// and records them as failed in history before closing the application.
+func (m *Manager) StopActiveAndSaveFailed(reason string) {
+	if reason == "" {
+		reason = "Download stopped because the application was closed."
+	}
+
+	m.mu.Lock()
+	type activeTarget struct {
+		id       string
+		saveDir  string
+		destPath string
+		doneCh   chan struct{}
+	}
+	var targets []activeTarget
+
+	for _, item := range m.queue {
+		if item.Status == "downloading" || item.Status == "processing" {
+			if cancel, ok := m.cancels[item.ID]; ok {
+				cancel()
+				delete(m.cancels, item.ID)
+			}
+			targets = append(targets, activeTarget{
+				id:       item.ID,
+				saveDir:  item.SaveDir,
+				destPath: m.destPaths[item.ID],
+				doneCh:   m.doneChans[item.ID],
+			})
+			item.Status = "failed"
+			item.Speed = ""
+			item.Eta = ""
+			item.StatusText = ""
+			item.Error = reason
+
+			m.appendHistoryLocked(models.HistoryItem{
+				ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+				Title:     item.Title,
+				URL:       item.URL,
+				Mode:      item.Mode,
+				Format:    item.Format,
+				Quality:   item.Quality,
+				SaveDir:   item.SaveDir,
+				Status:    "failed",
+				Error:     reason,
+				CreatedAt: time.Now().Format("2006-01-02 15:04"),
+			})
+		}
+	}
+	m.mu.Unlock()
+
+	for _, t := range targets {
+		if t.doneCh != nil {
+			select {
+			case <-t.doneCh:
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
+		if t.saveDir != "" {
+			cleanupTempFiles(t.saveDir, t.destPath)
+		}
+	}
 }
 
 // Dispatch triggers queue scheduling up to MaxConcurrentDownloads.
 func (m *Manager) Dispatch() {
 	m.dispatch()
+}
+
+// Shutdown cancels all active download processes cleanly during application exit.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	for id, cancel := range m.cancels {
+		cancel()
+		delete(m.cancels, id)
+	}
+	m.mu.Unlock()
 }
 
 // Pause stops an active download while preserving partial files so it can be resumed.
@@ -448,14 +556,18 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 	}
 
 	dlCtx, cancel := context.WithCancel(m.ctx)
+	doneCh := make(chan struct{})
 	m.mu.Lock()
 	m.cancels[item.ID] = cancel
+	m.doneChans[item.ID] = doneCh
 	m.mu.Unlock()
 
 	defer func() {
+		close(doneCh)
 		cancel()
 		m.mu.Lock()
 		delete(m.cancels, item.ID)
+		delete(m.doneChans, item.ID)
 		m.mu.Unlock()
 		m.dispatch()
 	}()
@@ -508,9 +620,15 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 			}
 
 			if matches := destRe.FindStringSubmatch(line); len(matches) >= 2 {
+				dest := strings.TrimSpace(matches[1])
 				pathMu.Lock()
-				finalPath = strings.TrimSpace(matches[1])
+				finalPath = dest
 				pathMu.Unlock()
+				m.mu.Lock()
+				if m.destPaths != nil {
+					m.destPaths[item.ID] = dest
+				}
+				m.mu.Unlock()
 				continue
 			}
 
@@ -613,6 +731,7 @@ func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 }
 
 func (m *Manager) updateProgress(id string, pct float64, speed, eta string) {
+	now := time.Now()
 	m.mu.Lock()
 	for _, item := range m.queue {
 		if item.ID == id {
@@ -627,9 +746,17 @@ func (m *Manager) updateProgress(id string, pct float64, speed, eta string) {
 			break
 		}
 	}
-	snapshot := m.snapshotQueueLocked()
+	shouldEmit := pct >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond
+	var snapshot []models.QueueItem
+	if shouldEmit {
+		m.lastEmit[id] = now
+		snapshot = m.snapshotQueueLocked()
+	}
 	m.mu.Unlock()
-	m.emitQueue(snapshot)
+
+	if shouldEmit {
+		m.emitQueue(snapshot)
+	}
 }
 
 func (m *Manager) updateProcessing(id, statusText string) {
@@ -648,12 +775,16 @@ func (m *Manager) updateProcessing(id, statusText string) {
 }
 
 func (m *Manager) failItem(id, errMsg string) {
+	friendly := HumanizeError(errMsg)
 	m.mu.Lock()
 	var failedItem *models.QueueItem
 	for _, item := range m.queue {
 		if item.ID == id {
 			item.Status = "failed"
-			item.Error = errMsg
+			item.Speed = ""
+			item.Eta = ""
+			item.StatusText = ""
+			item.Error = friendly
 			copyItem := *item
 			failedItem = &copyItem
 			break
@@ -664,10 +795,12 @@ func (m *Manager) failItem(id, errMsg string) {
 			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
 			Title:     failedItem.Title,
 			URL:       failedItem.URL,
+			Mode:      failedItem.Mode,
 			Format:    failedItem.Format,
 			Quality:   failedItem.Quality,
 			SaveDir:   failedItem.SaveDir,
 			Status:    "failed",
+			Error:     friendly,
 			CreatedAt: time.Now().Format("2006-01-02 15:04"),
 		})
 	}
@@ -707,6 +840,7 @@ func (m *Manager) completeItem(id, finalPath string) {
 			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
 			Title:     completedItem.Title,
 			URL:       completedItem.URL,
+			Mode:      completedItem.Mode,
 			Format:    completedItem.Format,
 			Quality:   completedItem.Quality,
 			FileSize:  fileSize,
@@ -820,4 +954,101 @@ func formatBytes(b int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+// cleanupTempFiles removes partial download artifacts (.part, .ytdl, .temp.*) for a cancelled or stopped download.
+func cleanupTempFiles(saveDir, destPath string) {
+	if destPath != "" {
+		_ = os.Remove(destPath + ".part")
+		_ = os.Remove(destPath + ".ytdl")
+		_ = os.Remove(destPath)
+
+		ext := filepath.Ext(destPath)
+		stem := strings.TrimSuffix(filepath.Base(destPath), ext)
+		if stem != "" {
+			if entries, err := os.ReadDir(filepath.Dir(destPath)); err == nil {
+				for _, entry := range entries {
+					if entry.IsDir() {
+						continue
+					}
+					name := entry.Name()
+					if strings.HasPrefix(name, stem) &&
+						(strings.HasSuffix(name, ".part") ||
+							strings.HasSuffix(name, ".ytdl") ||
+							strings.Contains(name, ".part-Frag") ||
+							strings.Contains(name, ".temp.")) {
+						_ = os.Remove(filepath.Join(filepath.Dir(destPath), name))
+					}
+				}
+			}
+		}
+		return
+	}
+
+	// Fallback if destination filename was not yet emitted: remove generic .part / .ytdl temp files in saveDir.
+	if entries, err := os.ReadDir(saveDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") || strings.Contains(name, ".part-Frag") {
+				_ = os.Remove(filepath.Join(saveDir, name))
+			}
+		}
+	}
+}
+
+// HumanizeError translates raw yt-dlp/FFmpeg/OS errors into clear, user-friendly messages.
+func HumanizeError(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "Download failed due to an unexpected error. Please try again."
+	}
+	lower := strings.ToLower(trimmed)
+
+	switch {
+	case strings.Contains(lower, "getaddrinfo failed") ||
+		strings.Contains(lower, "urlopen error") ||
+		strings.Contains(lower, "timed out") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "network is unreachable") ||
+		strings.Contains(lower, "connection problem"):
+		return "Connection problem. Please check your internet connection and try again."
+
+	case strings.Contains(lower, "unsupported url") ||
+		strings.Contains(lower, "not a valid url") ||
+		strings.Contains(lower, "url must start with"):
+		return "Invalid or unsupported URL. Please check the link and try again."
+
+	case strings.Contains(lower, "video unavailable") ||
+		strings.Contains(lower, "private video") ||
+		strings.Contains(lower, "has been removed") ||
+		strings.Contains(lower, "not available"):
+		return "This video is unavailable, private, or has been removed."
+
+	case strings.Contains(lower, "sign in to confirm") ||
+		strings.Contains(lower, "age-restricted") ||
+		strings.Contains(lower, "cookies"):
+		return "This video requires sign-in or age verification and cannot be downloaded directly."
+
+	case strings.Contains(lower, "http error 403") ||
+		strings.Contains(lower, "http error 429") ||
+		strings.Contains(lower, "too many requests"):
+		return "Server denied or rate-limited the request (HTTP 403/429). Please try again later."
+
+	case strings.Contains(lower, "no space left") ||
+		strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "access is denied"):
+		return "Cannot write to the download folder. Check available disk space and folder permissions."
+
+	case strings.Contains(lower, "ffmpeg") && strings.Contains(lower, "not"):
+		return "FFmpeg is required to process or merge this format. Check the Tools page."
+
+	case strings.Contains(lower, "application was closed"):
+		return "Download stopped because the application was closed."
+
+	default:
+		return trimmed
+	}
 }

@@ -29,7 +29,11 @@ func findFallbackExecutable(defaultName string) string {
 	var candidates []string
 
 	if selfExe, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(selfExe), exeName))
+		exeDir := filepath.Dir(selfExe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "tools", exeName),
+			filepath.Join(exeDir, exeName),
+		)
 	}
 
 	localAppData := os.Getenv("LOCALAPPDATA")

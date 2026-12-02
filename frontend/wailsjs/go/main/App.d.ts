@@ -14,6 +14,8 @@ export function ClearCompleted():Promise<void>;
 
 export function ClearHistory():Promise<void>;
 
+export function ConfirmCloseAndQuit():Promise<void>;
+
 export function GetConfig():Promise<models.AppConfig>;
 
 export function GetConfigPath():Promise<string>;

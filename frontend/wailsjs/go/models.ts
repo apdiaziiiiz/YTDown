@@ -56,12 +56,14 @@ export namespace models {
 	    id: string;
 	    title: string;
 	    url: string;
+	    mode: string;
 	    format: string;
 	    quality: string;
 	    fileSize: string;
 	    filePath: string;
 	    saveDir: string;
 	    status: string;
+	    error?: string;
 	    createdAt: string;
 	
 	    static createFrom(source: any = {}) {
@@ -73,12 +75,14 @@ export namespace models {
 	        this.id = source["id"];
 	        this.title = source["title"];
 	        this.url = source["url"];
+	        this.mode = source["mode"];
 	        this.format = source["format"];
 	        this.quality = source["quality"];
 	        this.fileSize = source["fileSize"];
 	        this.filePath = source["filePath"];
 	        this.saveDir = source["saveDir"];
 	        this.status = source["status"];
+	        this.error = source["error"];
 	        this.createdAt = source["createdAt"];
 	    }
 	}

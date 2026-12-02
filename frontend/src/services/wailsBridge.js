@@ -24,6 +24,7 @@ import {
   OpenFile as GoOpenFile,
   CheckToolUpdates as GoCheckToolUpdates,
   CheckClipboardURL as GoCheckClipboardURL,
+  ConfirmCloseAndQuit as GoConfirmCloseAndQuit,
 } from '../../wailsjs/go/main/App';
 import {
   EventsOn,
@@ -213,4 +214,8 @@ export function windowClose() {
   if (typeof window !== 'undefined' && window.runtime?.Quit) {
     Quit();
   }
+}
+
+export async function confirmCloseAndQuit() {
+  if (hasWails()) return GoConfirmCloseAndQuit();
 }
