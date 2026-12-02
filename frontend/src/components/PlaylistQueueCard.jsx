@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import StageStepper from './StageStepper';
 
 const STATUS_BADGE = {
   downloading: { label: 'Downloading', cls: 'badge-info' },
@@ -269,8 +270,9 @@ export default function PlaylistQueueCard({
                     </div>
                   </div>
 
-                  {(itemDownloading || itemPaused) && (
+                  {(itemDownloading || itemPaused || itemProcessing) && (
                     <div className="playlist-item-progress-wrap">
+                      <StageStepper stages={item.stages} compact />
                       <div className="progress-track" style={{ height: 5 }}>
                         <div
                           className="progress-fill"
@@ -282,21 +284,34 @@ export default function PlaylistQueueCard({
                       </div>
                       <div className="playlist-item-sub">
                         <span>
-                          {itemPaused ? 'Paused' : 'Downloading'} · {Math.round(item.progress || 0)}%
+                          {itemPaused
+                            ? 'Paused'
+                            : item.currentStage || (itemProcessing ? 'Processing' : 'Downloading')}{' '}
+                          · {Math.round(item.progress || 0)}% overall
                         </span>
                         <span>
                           {itemPaused
                             ? 'Ready to resume'
+                            : itemProcessing
+                            ? item.statusText || 'Processing...'
                             : `${item.speed || '—'} · ${item.eta || '--:--'} left`}
                         </span>
                       </div>
                     </div>
                   )}
 
-                  {itemFailed && item.error && (
-                    <div className="queue-error-inline" style={{ fontSize: 12, marginTop: 2 }}>
-                      {item.error}
-                    </div>
+                  {itemFailed && (
+                    <>
+                      {item.stages && item.stages.length > 0 && (
+                        <StageStepper stages={item.stages} compact />
+                      )}
+                      {item.error && (
+                        <div className="queue-error-inline" style={{ fontSize: 12, marginTop: 2 }}>
+                          {item.failedStage ? `Failed at ${item.failedStage}: ` : ''}
+                          {item.error}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

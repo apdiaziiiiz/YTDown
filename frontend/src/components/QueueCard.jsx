@@ -1,3 +1,5 @@
+import StageStepper from './StageStepper';
+
 export default function QueueCard({
   item,
   onPause,
@@ -22,7 +24,10 @@ export default function QueueCard({
           {isFailed ? (
             <>
               <span className="queue-card-meta-sep"> · </span>
-              <span className="queue-error-inline">{item.error}</span>
+              <span className="queue-error-inline">
+                {item.failedStage ? `Failed at ${item.failedStage}: ` : ''}
+                {item.error}
+              </span>
             </>
           ) : (
             <span className="queue-card-meta-sep">
@@ -113,8 +118,9 @@ export default function QueueCard({
         </div>
       </div>
 
-      {(isDownloading || isPaused) && (
+      {(isDownloading || isPaused || isProcessing) && (
         <>
+          <StageStepper stages={item.stages} />
           <div className="progress-track">
             <div
               className="progress-fill"
@@ -126,15 +132,24 @@ export default function QueueCard({
           </div>
           <div className="queue-card-bottom">
             <span>
-              {isPaused ? 'Paused' : 'Downloading'} · {Math.round(item.progress)}%
+              {isPaused
+                ? 'Paused'
+                : item.currentStage || (isProcessing ? 'Processing' : 'Downloading')}{' '}
+              · {Math.round(item.progress)}% overall
             </span>
             <span>
               {isPaused
                 ? 'Ready to resume'
+                : isProcessing
+                ? item.statusText || 'Processing...'
                 : `${item.speed || '—'} · ${item.eta || '--:--'} left`}
             </span>
           </div>
         </>
+      )}
+
+      {isFailed && item.stages && item.stages.length > 0 && (
+        <StageStepper stages={item.stages} />
       )}
 
       {isWaiting && (

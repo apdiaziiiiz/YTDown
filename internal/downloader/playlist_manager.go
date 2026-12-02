@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -443,6 +442,9 @@ func (m *Manager) RetryPlaylistItem(plID, itemID string) {
 					it.Speed = ""
 					it.Eta = ""
 					it.StatusText = ""
+					it.CurrentStage = ""
+					it.FailedStage = ""
+					it.Stages = nil
 					it.Error = ""
 					break
 				}
@@ -476,6 +478,9 @@ func (m *Manager) RetryPlaylistFailed(plID string) {
 					it.Speed = ""
 					it.Eta = ""
 					it.StatusText = ""
+					it.CurrentStage = ""
+					it.FailedStage = ""
+					it.Stages = nil
 					it.Error = ""
 					changed = true
 				}
@@ -829,6 +834,9 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 		return
 	}
 
+	tracker := newStageTracker(item.Mode)
+	m.applyPlaylistItemStageSnapshot(plID, item.ID, tracker, true)
+
 	var finalPath string
 	var pathMu sync.Mutex
 	var lastErrLines []string
@@ -842,51 +850,33 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 				continue
 			}
 
-			if matches := progressRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pct, _ := strconv.ParseFloat(matches[1], 64)
-				speed := ""
-				eta := ""
-				if len(matches) >= 3 {
-					speed = matches[2]
-				}
-				if len(matches) >= 4 {
-					eta = matches[3]
-				}
-				m.updatePlaylistItemProgress(plID, item.ID, pct, speed, eta)
-				continue
-			}
-
-			if matches := destRe.FindStringSubmatch(line); len(matches) >= 2 {
-				dest := strings.TrimSpace(matches[1])
-				pathMu.Lock()
-				finalPath = dest
-				pathMu.Unlock()
-				m.mu.Lock()
-				if m.destPaths != nil {
-					m.destPaths[item.ID] = dest
-				}
-				m.mu.Unlock()
-				continue
-			}
-
-			if matches := mergerRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pathMu.Lock()
-				finalPath = strings.TrimSpace(matches[1])
-				pathMu.Unlock()
-				m.updatePlaylistItemProcessing(plID, item.ID, "Processing... merging with FFmpeg")
-				continue
-			}
-
-			if matches := extractRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pathMu.Lock()
-				finalPath = strings.TrimSpace(matches[1])
-				pathMu.Unlock()
-				m.updatePlaylistItemProcessing(plID, item.ID, "Processing... extracting audio with FFmpeg")
-				continue
-			}
-
-			if strings.HasPrefix(line, "[ExtractAudio]") || strings.HasPrefix(line, "[Merger]") || strings.HasPrefix(line, "[VideoConvertor]") {
-				m.updatePlaylistItemProcessing(plID, item.ID, "Processing... merging with FFmpeg")
+			if parseStageLine(
+				tracker,
+				line,
+				func(dest string) {
+					pathMu.Lock()
+					finalPath = dest
+					pathMu.Unlock()
+					m.mu.Lock()
+					if m.destPaths != nil {
+						m.destPaths[item.ID] = dest
+					}
+					m.mu.Unlock()
+				},
+				func(merged string) {
+					pathMu.Lock()
+					finalPath = merged
+					pathMu.Unlock()
+				},
+				func(ext string) {
+					pathMu.Lock()
+					finalPath = ext
+					pathMu.Unlock()
+				},
+				func() {
+					m.applyPlaylistItemStageSnapshot(plID, item.ID, tracker, false)
+				},
+			) {
 				continue
 			}
 
@@ -922,11 +912,106 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 		if len(lastErrLines) > 0 {
 			errText = lastErrLines[len(lastErrLines)-1]
 		}
-		m.failPlaylistItem(plID, item.ID, errText)
+		failedStage := tracker.failCurrentStage(HumanizeError(errText))
+		m.failPlaylistItemWithStage(plID, item.ID, errText, failedStage, tracker)
 		return
 	}
 
-	m.completePlaylistItem(plID, item.ID, finalPath)
+	// Finalizing stage: verify output file readiness before completing
+	tracker.beginFinalize()
+	m.applyPlaylistItemStageSnapshot(plID, item.ID, tracker, true)
+
+	pathMu.Lock()
+	resolvedPath := finalPath
+	pathMu.Unlock()
+	if resolvedPath != "" {
+		if st, err := os.Stat(resolvedPath); err != nil || st.Size() == 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+
+	tracker.completeFinalize()
+	m.applyPlaylistItemStageSnapshot(plID, item.ID, tracker, true)
+	m.completePlaylistItem(plID, item.ID, resolvedPath)
+}
+
+func (m *Manager) applyPlaylistItemStageSnapshot(plID, itemID string, tracker *stageTracker, forceEmit bool) {
+	stages, currentStage, overall, speed, eta, statusText, isProcessing := tracker.snapshot()
+	now := time.Now()
+	m.mu.Lock()
+	foundActive := false
+	for _, pl := range m.playlistQueue {
+		if pl.ID == plID {
+			for i := range pl.Items {
+				it := &pl.Items[i]
+				if it.ID == itemID {
+					if it.Status != "downloading" && it.Status != "processing" {
+						m.mu.Unlock()
+						return
+					}
+					foundActive = true
+					if isProcessing {
+						it.Status = "processing"
+					} else {
+						it.Status = "downloading"
+					}
+					it.Progress = overall
+					it.Stages = stages
+					it.CurrentStage = currentStage
+					it.StatusText = statusText
+					it.Speed = speed
+					it.Eta = eta
+					break
+				}
+			}
+			if foundActive {
+				recomputePlaylistStatsLocked(pl)
+			}
+			break
+		}
+	}
+	shouldEmit := foundActive && (forceEmit || isProcessing || overall >= 99.9 || now.Sub(m.plLastEmit[plID]) >= 200*time.Millisecond)
+	var snapshot []models.PlaylistQueue
+	if shouldEmit {
+		m.plLastEmit[plID] = now
+		snapshot = m.snapshotPlaylistQueueLocked()
+	}
+	m.mu.Unlock()
+
+	if shouldEmit {
+		m.emitPlaylistQueue(snapshot)
+	}
+}
+
+func (m *Manager) failPlaylistItemWithStage(plID, itemID, errMsg, failedStage string, tracker *stageTracker) {
+	stages, currentStage, _, _, _, _, _ := tracker.snapshot()
+	friendly := HumanizeError(errMsg)
+	m.mu.Lock()
+	for _, pl := range m.playlistQueue {
+		if pl.ID == plID {
+			for i := range pl.Items {
+				it := &pl.Items[i]
+				if it.ID == itemID {
+					it.Status = "failed"
+					it.Speed = ""
+					it.Eta = ""
+					it.StatusText = ""
+					it.Stages = stages
+					it.CurrentStage = currentStage
+					it.FailedStage = failedStage
+					it.Error = friendly
+					break
+				}
+			}
+			recomputePlaylistStatsLocked(pl)
+			break
+		}
+	}
+	m.savePlaylistQueueLocked()
+	snapshot := m.snapshotPlaylistQueueLocked()
+	m.mu.Unlock()
+
+	m.emitPlaylistQueue(snapshot)
 }
 
 func (m *Manager) updatePlaylistItemProgress(plID, itemID string, pct float64, speed, eta string) {

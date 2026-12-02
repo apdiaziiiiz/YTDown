@@ -52,24 +52,36 @@ type VideoInfo struct {
 	SupportedFormats []string `json:"supportedFormats"`
 }
 
+// DownloadStage represents a single internal stage of a download task.
+type DownloadStage struct {
+	Key      string  `json:"key"`      // "video" | "audio" | "merge" | "extract" | "finalize"
+	Name     string  `json:"name"`     // Human-readable stage label
+	Status   string  `json:"status"`   // "pending" | "active" | "completed" | "skipped" | "failed"
+	Progress float64 `json:"progress"` // 0..100 for this stage
+	Error    string  `json:"error,omitempty"`
+}
+
 // QueueItem represents a single download job in the queue.
 type QueueItem struct {
-	ID            string  `json:"id"`
-	Title         string  `json:"title"`
-	URL           string  `json:"url"`
-	Mode          string  `json:"mode"` // "video" | "audio"
-	Quality       string  `json:"quality"`
-	Format        string  `json:"format"`
-	SaveDir       string  `json:"saveDir"`
-	FilePath      string  `json:"filePath,omitempty"`
-	PlaylistID    string  `json:"playlistId,omitempty"`
-	PlaylistIndex int     `json:"playlistIndex,omitempty"`
-	Status        string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "cancelled"
-	Progress      float64 `json:"progress"`
-	Speed         string  `json:"speed"`
-	Eta           string  `json:"eta"`
-	StatusText    string  `json:"statusText"`
-	Error         string  `json:"error,omitempty"`
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	URL           string          `json:"url"`
+	Mode          string          `json:"mode"` // "video" | "audio"
+	Quality       string          `json:"quality"`
+	Format        string          `json:"format"`
+	SaveDir       string          `json:"saveDir"`
+	FilePath      string          `json:"filePath,omitempty"`
+	PlaylistID    string          `json:"playlistId,omitempty"`
+	PlaylistIndex int             `json:"playlistIndex,omitempty"`
+	Status        string          `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "cancelled"
+	Progress      float64         `json:"progress"`
+	Speed         string          `json:"speed"`
+	Eta           string          `json:"eta"`
+	StatusText    string          `json:"statusText"`
+	CurrentStage  string          `json:"currentStage,omitempty"`
+	FailedStage   string          `json:"failedStage,omitempty"`
+	Stages        []DownloadStage `json:"stages,omitempty"`
+	Error         string          `json:"error,omitempty"`
 }
 
 // HistoryItem represents a completed or failed download record.
@@ -146,25 +158,28 @@ type PlaylistDownloadRequest struct {
 
 // PlaylistQueueItem represents a single video download inside a queued playlist.
 type PlaylistQueueItem struct {
-	ID         string  `json:"id"`
-	PlaylistID string  `json:"playlistId"`
-	Index      int     `json:"index"`
-	VideoID    string  `json:"videoId"`
-	Title      string  `json:"title"`
-	URL        string  `json:"url"`
-	Duration   string  `json:"duration"`
-	Thumbnail  string  `json:"thumbnail"`
-	Mode       string  `json:"mode"`
-	Quality    string  `json:"quality"`
-	Format     string  `json:"format"`
-	SaveDir    string  `json:"saveDir"`
-	FilePath   string  `json:"filePath,omitempty"`
-	Status     string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "skipped" | "cancelled"
-	Progress   float64 `json:"progress"`
-	Speed      string  `json:"speed"`
-	Eta        string  `json:"eta"`
-	StatusText string  `json:"statusText"`
-	Error      string  `json:"error,omitempty"`
+	ID           string          `json:"id"`
+	PlaylistID   string          `json:"playlistId"`
+	Index        int             `json:"index"`
+	VideoID      string          `json:"videoId"`
+	Title        string          `json:"title"`
+	URL          string          `json:"url"`
+	Duration     string          `json:"duration"`
+	Thumbnail    string          `json:"thumbnail"`
+	Mode         string          `json:"mode"`
+	Quality      string          `json:"quality"`
+	Format       string          `json:"format"`
+	SaveDir      string          `json:"saveDir"`
+	FilePath     string          `json:"filePath,omitempty"`
+	Status       string          `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "skipped" | "cancelled"
+	Progress     float64         `json:"progress"`
+	Speed        string          `json:"speed"`
+	Eta          string          `json:"eta"`
+	StatusText   string          `json:"statusText"`
+	CurrentStage string          `json:"currentStage,omitempty"`
+	FailedStage  string          `json:"failedStage,omitempty"`
+	Stages       []DownloadStage `json:"stages,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 
 // PlaylistQueue represents a playlist job in the playlist queue.

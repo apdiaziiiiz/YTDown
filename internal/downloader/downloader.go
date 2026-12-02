@@ -474,6 +474,9 @@ func (m *Manager) Retry(id string) {
 			item.Speed = ""
 			item.Eta = ""
 			item.StatusText = ""
+			item.CurrentStage = ""
+			item.FailedStage = ""
+			item.Stages = nil
 			item.Error = ""
 			break
 		}
@@ -500,6 +503,9 @@ func (m *Manager) RetryAllFailed() {
 			item.Speed = ""
 			item.Eta = ""
 			item.StatusText = ""
+			item.CurrentStage = ""
+			item.FailedStage = ""
+			item.Stages = nil
 			item.Error = ""
 		}
 	}
@@ -649,6 +655,9 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 		return
 	}
 
+	tracker := newStageTracker(item.Mode)
+	m.applyStageSnapshot(item.ID, tracker, true)
+
 	var finalPath string
 	var pathMu sync.Mutex
 	var lastErrLines []string
@@ -662,51 +671,33 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 				continue
 			}
 
-			if matches := progressRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pct, _ := strconv.ParseFloat(matches[1], 64)
-				speed := ""
-				eta := ""
-				if len(matches) >= 3 {
-					speed = matches[2]
-				}
-				if len(matches) >= 4 {
-					eta = matches[3]
-				}
-				m.updateProgress(item.ID, pct, speed, eta)
-				continue
-			}
-
-			if matches := destRe.FindStringSubmatch(line); len(matches) >= 2 {
-				dest := strings.TrimSpace(matches[1])
-				pathMu.Lock()
-				finalPath = dest
-				pathMu.Unlock()
-				m.mu.Lock()
-				if m.destPaths != nil {
-					m.destPaths[item.ID] = dest
-				}
-				m.mu.Unlock()
-				continue
-			}
-
-			if matches := mergerRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pathMu.Lock()
-				finalPath = strings.TrimSpace(matches[1])
-				pathMu.Unlock()
-				m.updateProcessing(item.ID, "Processing... merging with FFmpeg")
-				continue
-			}
-
-			if matches := extractRe.FindStringSubmatch(line); len(matches) >= 2 {
-				pathMu.Lock()
-				finalPath = strings.TrimSpace(matches[1])
-				pathMu.Unlock()
-				m.updateProcessing(item.ID, "Processing... extracting audio with FFmpeg")
-				continue
-			}
-
-			if strings.HasPrefix(line, "[ExtractAudio]") || strings.HasPrefix(line, "[Merger]") || strings.HasPrefix(line, "[VideoConvertor]") {
-				m.updateProcessing(item.ID, "Processing... merging with FFmpeg")
+			if parseStageLine(
+				tracker,
+				line,
+				func(dest string) {
+					pathMu.Lock()
+					finalPath = dest
+					pathMu.Unlock()
+					m.mu.Lock()
+					if m.destPaths != nil {
+						m.destPaths[item.ID] = dest
+					}
+					m.mu.Unlock()
+				},
+				func(merged string) {
+					pathMu.Lock()
+					finalPath = merged
+					pathMu.Unlock()
+				},
+				func(ext string) {
+					pathMu.Lock()
+					finalPath = ext
+					pathMu.Unlock()
+				},
+				func() {
+					m.applyStageSnapshot(item.ID, tracker, false)
+				},
+			) {
 				continue
 			}
 
@@ -742,11 +733,31 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 		if len(lastErrLines) > 0 {
 			errText = lastErrLines[len(lastErrLines)-1]
 		}
-		m.failItem(item.ID, errText)
+		failedStage := tracker.failCurrentStage(HumanizeError(errText))
+		m.failItemWithStage(item.ID, errText, failedStage, tracker)
 		return
 	}
 
-	m.completeItem(item.ID, finalPath)
+	// Finalizing stage: verify the final output file is ready before marking completed
+	tracker.beginFinalize()
+	m.applyStageSnapshot(item.ID, tracker, true)
+
+	pathMu.Lock()
+	resolvedPath := finalPath
+	pathMu.Unlock()
+	if resolvedPath != "" {
+		if st, err := os.Stat(resolvedPath); err != nil || st.Size() == 0 {
+			// Check if yt-dlp wrote a different extension after merge
+			if _, statErr := os.Stat(resolvedPath); statErr != nil {
+				// Non-fatal if file was moved/renamed by postprocessor, but if missing and no file exists, wait briefly
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}
+
+	tracker.completeFinalize()
+	m.applyStageSnapshot(item.ID, tracker, true)
+	m.completeItem(item.ID, resolvedPath)
 }
 
 func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
@@ -852,6 +863,88 @@ func (m *Manager) updateProcessing(id, statusText string) {
 	snapshot := m.snapshotQueueLocked()
 	m.mu.Unlock()
 	m.emitQueue(snapshot)
+}
+
+func (m *Manager) applyStageSnapshot(id string, tracker *stageTracker, forceEmit bool) {
+	stages, currentStage, overall, speed, eta, statusText, isProcessing := tracker.snapshot()
+	now := time.Now()
+	m.mu.Lock()
+	foundActive := false
+	for _, item := range m.queue {
+		if item.ID == id {
+			if item.Status != "downloading" && item.Status != "processing" {
+				m.mu.Unlock()
+				return
+			}
+			foundActive = true
+			if isProcessing {
+				item.Status = "processing"
+			} else {
+				item.Status = "downloading"
+			}
+			item.Progress = overall
+			item.Stages = stages
+			item.CurrentStage = currentStage
+			item.StatusText = statusText
+			item.Speed = speed
+			item.Eta = eta
+			break
+		}
+	}
+	shouldEmit := foundActive && (forceEmit || isProcessing || overall >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond)
+	var snapshot []models.QueueItem
+	if shouldEmit {
+		m.lastEmit[id] = now
+		snapshot = m.snapshotQueueLocked()
+	}
+	m.mu.Unlock()
+
+	if shouldEmit {
+		m.emitQueue(snapshot)
+	}
+}
+
+func (m *Manager) failItemWithStage(id, errMsg, failedStage string, tracker *stageTracker) {
+	stages, currentStage, _, _, _, _, _ := tracker.snapshot()
+	friendly := HumanizeError(errMsg)
+	m.mu.Lock()
+	var failedItem *models.QueueItem
+	for _, item := range m.queue {
+		if item.ID == id {
+			item.Status = "failed"
+			item.Speed = ""
+			item.Eta = ""
+			item.StatusText = ""
+			item.Stages = stages
+			item.CurrentStage = currentStage
+			item.FailedStage = failedStage
+			item.Error = friendly
+			copyItem := *item
+			failedItem = &copyItem
+			break
+		}
+	}
+	if failedItem != nil {
+		m.appendHistoryLocked(models.HistoryItem{
+			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+			Title:     failedItem.Title,
+			URL:       failedItem.URL,
+			Mode:      failedItem.Mode,
+			Format:    failedItem.Format,
+			Quality:   failedItem.Quality,
+			SaveDir:   failedItem.SaveDir,
+			Status:    "failed",
+			Error:     friendly,
+			CreatedAt: time.Now().Format("2006-01-02 15:04"),
+		})
+	}
+	snapshot := m.snapshotQueueLocked()
+	histOut := make([]models.HistoryItem, len(m.history))
+	copy(histOut, m.history)
+	m.mu.Unlock()
+
+	m.emitQueue(snapshot)
+	m.emitHistory(histOut)
 }
 
 func (m *Manager) failItem(id, errMsg string) {

@@ -1158,3 +1158,79 @@
   border-radius: 6px;
   background-color: var(--bg-subtle);
 }
+
+/* Multi-Stage Download Stepper */
+.stage-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.stage-step-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-connector {
+  width: 14px;
+  height: 1.5px;
+  background-color: var(--border-strong);
+  border-radius: 1px;
+}
+
+.stage-connector.lit {
+  background-color: var(--accent-blue);
+}
+
+.stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.stage-stepper.compact .stage-pill {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.stage-pill.active {
+  background-color: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.35);
+  color: var(--accent-blue);
+}
+
+.stage-pill.completed {
+  background-color: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.3);
+  color: var(--accent-green);
+}
+
+.stage-pill.failed {
+  background-color: rgba(220, 38, 38, 0.12);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: var(--accent-red);
+}
+
+.stage-pill.pending {
+  opacity: 0.72;
+}
+
+.stage-icon {
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.stage-pct {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
