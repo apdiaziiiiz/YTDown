@@ -1,0 +1,165 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"YoutubeDownloader/internal/models"
+)
+
+const commandTimeout = 5 * time.Second
+
+// DetectAll checks availability and versions for both yt-dlp and FFmpeg.
+func DetectAll(ctx context.Context, ytDlpCustomPath, ffmpegCustomPath string) models.ToolsStatus {
+	return models.ToolsStatus{
+		YtDlp:  DetectYtDlp(ctx, ytDlpCustomPath),
+		Ffmpeg: DetectFfmpeg(ctx, ffmpegCustomPath),
+	}
+}
+
+// DetectYtDlp checks whether yt-dlp is available and retrieves its version.
+func DetectYtDlp(ctx context.Context, customPath string) models.ToolInfo {
+	info := models.ToolInfo{
+		Name: "yt-dlp",
+	}
+
+	resolved, err := resolveExecutable("yt-dlp", customPath)
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	info.Path = resolved
+
+	out, err := runVersionCommand(ctx, resolved, "--version")
+	if err != nil {
+		info.Error = fmt.Sprintf("Failed to read yt-dlp version: %v", err)
+		return info
+	}
+
+	version := parseFirstLine(out)
+	if version == "" {
+		info.Error = "yt-dlp returned an empty version string"
+		return info
+	}
+
+	info.Available = true
+	info.Version = version
+	return info
+}
+
+// DetectFfmpeg checks whether FFmpeg is available and retrieves its version.
+func DetectFfmpeg(ctx context.Context, customPath string) models.ToolInfo {
+	info := models.ToolInfo{
+		Name: "FFmpeg",
+	}
+
+	resolved, err := resolveExecutable("ffmpeg", customPath)
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	info.Path = resolved
+
+	out, err := runVersionCommand(ctx, resolved, "-version")
+	if err != nil {
+		info.Error = fmt.Sprintf("Failed to read FFmpeg version: %v", err)
+		return info
+	}
+
+	version := parseFfmpegVersion(out)
+	if version == "" {
+		info.Error = "FFmpeg returned an unrecognized version output"
+		return info
+	}
+
+	info.Available = true
+	info.Version = version
+	return info
+}
+
+func resolveExecutable(defaultName, customPath string) (string, error) {
+	trimmed := strings.TrimSpace(customPath)
+	if trimmed != "" {
+		stat, err := os.Stat(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("configured path not found: %s", trimmed)
+		}
+		if stat.IsDir() {
+			candidate := filepath.Join(trimmed, defaultName)
+			if _, err := exec.LookPath(candidate); err != nil {
+				return "", fmt.Errorf("directory does not contain %s: %s", defaultName, trimmed)
+			}
+			trimmed = candidate
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err == nil {
+			return abs, nil
+		}
+		return trimmed, nil
+	}
+
+	found, err := exec.LookPath(defaultName)
+	if err != nil {
+		return "", fmt.Errorf("%s not found in system PATH", defaultName)
+	}
+	abs, err := filepath.Abs(found)
+	if err == nil {
+		return abs, nil
+	}
+	return found, nil
+}
+
+func runVersionCommand(ctx context.Context, exePath string, args ...string) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, exePath, args...)
+	configureCmd(cmd)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", err
+	}
+	return string(output), nil
+}
+
+func parseFirstLine(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func parseFfmpegVersion(output string) string {
+	firstLine := parseFirstLine(output)
+	if firstLine == "" {
+		return ""
+	}
+	// Typical output: "ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright ..."
+	// or "ffmpeg version N-125875-g5d4d3bdc61-20260401 Copyright ..."
+	const prefix = "ffmpeg version "
+	lower := strings.ToLower(firstLine)
+	if idx := strings.Index(lower, prefix); idx != -1 {
+		rest := strings.TrimSpace(firstLine[idx+len(prefix):])
+		fields := strings.Fields(rest)
+		if len(fields) > 0 {
+			ver := fields[0]
+			// Trim overly long build suffixes like "-essentials_build-www.gyan.dev"
+			if cut := strings.Index(ver, "-essentials"); cut > 0 {
+				ver = ver[:cut]
+			}
+			if cut := strings.Index(ver, "-full_build"); cut > 0 {
+				ver = ver[:cut]
+			}
+			return ver
+		}
+	}
+	return firstLine
+}
