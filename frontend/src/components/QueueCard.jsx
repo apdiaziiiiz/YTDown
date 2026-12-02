@@ -1,5 +1,14 @@
-export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFolder }) {
+export default function QueueCard({
+  item,
+  onPause,
+  onResume,
+  onCancel,
+  onRetry,
+  onRemove,
+  onOpenFolder,
+}) {
   const isDownloading = item.status === 'downloading';
+  const isPaused = item.status === 'paused';
   const isProcessing = item.status === 'processing';
   const isFailed = item.status === 'failed';
   const isCompleted = item.status === 'completed';
@@ -23,15 +32,42 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
           )}
         </div>
 
-        <div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {isDownloading && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onCancel?.(item.id)}
-            >
-              Cancel
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onPause?.(item.id)}
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onCancel?.(item.id)}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+          {isPaused && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onResume?.(item.id)}
+              >
+                Resume
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onCancel?.(item.id)}
+              >
+                Cancel
+              </button>
+            </>
           )}
           {isProcessing && (
             <span className="queue-processing-text">
@@ -57,7 +93,7 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
             </button>
           )}
           {isCompleted && (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -72,23 +108,30 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
               >
                 Dismiss
               </button>
-            </div>
+            </>
           )}
         </div>
       </div>
 
-      {isDownloading && (
+      {(isDownloading || isPaused) && (
         <>
           <div className="progress-track">
             <div
               className="progress-fill"
-              style={{ width: `${Math.min(100, Math.max(0, item.progress))}%` }}
+              style={{
+                width: `${Math.min(100, Math.max(0, item.progress))}%`,
+                opacity: isPaused ? 0.5 : 1,
+              }}
             />
           </div>
           <div className="queue-card-bottom">
-            <span>Downloading · {Math.round(item.progress)}%</span>
             <span>
-              {item.speed} · {item.eta} left
+              {isPaused ? 'Paused' : 'Downloading'} · {Math.round(item.progress)}%
+            </span>
+            <span>
+              {isPaused
+                ? 'Ready to resume'
+                : `${item.speed || '—'} · ${item.eta || '--:--'} left`}
             </span>
           </div>
         </>

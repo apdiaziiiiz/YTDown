@@ -5,6 +5,7 @@ const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'downloading', label: 'Downloading' },
   { id: 'processing', label: 'Processing' },
+  { id: 'paused', label: 'Paused' },
   { id: 'waiting', label: 'Waiting' },
   { id: 'completed', label: 'Completed' },
   { id: 'failed', label: 'Failed' },
@@ -12,6 +13,8 @@ const FILTERS = [
 
 export default function QueuePage({
   queue,
+  onPause,
+  onResume,
   onCancel,
   onRetry,
   onRemove,
@@ -81,6 +84,8 @@ export default function QueuePage({
             <QueueCard
               key={item.id}
               item={item}
+              onPause={onPause}
+              onResume={onResume}
               onCancel={onCancel}
               onRetry={onRetry}
               onRemove={onRemove}

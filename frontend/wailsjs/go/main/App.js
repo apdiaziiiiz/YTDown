@@ -10,6 +10,14 @@ export function CancelDownload(arg1) {
   return window['go']['main']['App']['CancelDownload'](arg1);
 }
 
+export function CheckClipboardURL() {
+  return window['go']['main']['App']['CheckClipboardURL']();
+}
+
+export function CheckToolUpdates() {
+  return window['go']['main']['App']['CheckToolUpdates']();
+}
+
 export function ClearCompleted() {
   return window['go']['main']['App']['ClearCompleted']();
 }
@@ -46,6 +54,10 @@ export function OpenFolder(arg1) {
   return window['go']['main']['App']['OpenFolder'](arg1);
 }
 
+export function PauseDownload(arg1) {
+  return window['go']['main']['App']['PauseDownload'](arg1);
+}
+
 export function RefreshToolStatus() {
   return window['go']['main']['App']['RefreshToolStatus']();
 }
@@ -60,6 +72,10 @@ export function RemoveQueueItem(arg1) {
 
 export function ResetConfig() {
   return window['go']['main']['App']['ResetConfig']();
+}
+
+export function ResumeDownload(arg1) {
+  return window['go']['main']['App']['ResumeDownload'](arg1);
 }
 
 export function RetryAllFailed() {

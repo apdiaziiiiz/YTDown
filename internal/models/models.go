@@ -29,6 +29,16 @@ type ToolsStatus struct {
 	Ffmpeg ToolInfo `json:"ffmpeg"`
 }
 
+// ToolUpdateInfo describes whether a newer upstream release of a tool is available.
+type ToolUpdateInfo struct {
+	Name            string `json:"name"`
+	CurrentVersion  string `json:"currentVersion"`
+	LatestVersion   string `json:"latestVersion"`
+	UpdateAvailable bool   `json:"updateAvailable"`
+	ReleaseURL      string `json:"releaseUrl"`
+	Error           string `json:"error,omitempty"`
+}
+
 // VideoInfo represents metadata retrieved for an analyzed video URL.
 type VideoInfo struct {
 	ID               string   `json:"id"`
@@ -51,7 +61,7 @@ type QueueItem struct {
 	Quality    string  `json:"quality"`
 	Format     string  `json:"format"`
 	SaveDir    string  `json:"saveDir"`
-	Status     string  `json:"status"` // "waiting" | "downloading" | "processing" | "completed" | "failed" | "cancelled"
+	Status     string  `json:"status"` // "waiting" | "downloading" | "processing" | "paused" | "completed" | "failed" | "cancelled"
 	Progress   float64 `json:"progress"`
 	Speed      string  `json:"speed"`
 	Eta        string  `json:"eta"`

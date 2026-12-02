@@ -20,6 +20,8 @@ import {
   startDownload,
   getQueue,
   cancelDownload,
+  pauseDownload,
+  resumeDownload,
   retryDownload,
   removeQueueItem,
   retryAllFailed,
@@ -29,9 +31,12 @@ import {
   clearHistory,
   openFolder,
   openFile,
+  checkToolUpdates,
+  checkClipboardURL,
   onToolsUpdated,
   onQueueUpdated,
   onHistoryUpdated,
+  onClipboardUrl,
 } from './services/wailsBridge';
 
 export default function App() {
@@ -44,24 +49,30 @@ export default function App() {
   });
   const [queue, setQueue] = useState([]);
   const [history, setHistory] = useState([]);
+  const [clipboardUrl, setClipboardUrl] = useState('');
 
   useEffect(() => {
     let active = true;
 
     async function init() {
-      const [cfg, cfgPath, toolStatus, initialQueue, initialHistory] = await Promise.all([
-        getConfig(),
-        getConfigPath(),
-        getToolStatus(),
-        getQueue(),
-        getHistory(),
-      ]);
+      const [cfg, cfgPath, toolStatus, initialQueue, initialHistory, initialClip] =
+        await Promise.all([
+          getConfig(),
+          getConfigPath(),
+          getToolStatus(),
+          getQueue(),
+          getHistory(),
+          checkClipboardURL(),
+        ]);
       if (!active) return;
       setConfig(cfg);
       setConfigPath(cfgPath);
       setTools(toolStatus);
       setQueue(initialQueue || []);
       setHistory(initialHistory || []);
+      if (cfg?.checkClipboard && initialClip) {
+        setClipboardUrl(initialClip);
+      }
     }
 
     init();
@@ -74,12 +85,16 @@ export default function App() {
     const unsubHistory = onHistoryUpdated((updated) => {
       if (active && Array.isArray(updated)) setHistory(updated);
     });
+    const unsubClip = onClipboardUrl((detectedUrl) => {
+      if (active && detectedUrl) setClipboardUrl(detectedUrl);
+    });
 
     return () => {
       active = false;
       if (typeof unsubTools === 'function') unsubTools();
       if (typeof unsubQueue === 'function') unsubQueue();
       if (typeof unsubHistory === 'function') unsubHistory();
+      if (typeof unsubClip === 'function') unsubClip();
     };
   }, []);
 
@@ -145,9 +160,13 @@ export default function App() {
             <DownloadPage
               config={config}
               queue={queue}
+              clipboardUrl={clipboardUrl}
+              onDismissClipboard={() => setClipboardUrl('')}
               onBrowseDir={selectDownloadDirectory}
               onAnalyzeUrl={analyzeURL}
               onAddDownload={handleAddDownload}
+              onPauseQueueItem={pauseDownload}
+              onResumeQueueItem={resumeDownload}
               onCancelQueueItem={cancelDownload}
               onRetryQueueItem={retryDownload}
               onRemoveQueueItem={removeQueueItem}
@@ -158,6 +177,8 @@ export default function App() {
           {activePage === 'queue' && (
             <QueuePage
               queue={queue}
+              onPause={pauseDownload}
+              onResume={resumeDownload}
               onCancel={cancelDownload}
               onRetry={retryDownload}
               onRemove={removeQueueItem}
@@ -192,6 +213,7 @@ export default function App() {
             <ToolsPage
               tools={tools}
               onRefreshTools={handleRefreshTools}
+              onCheckUpdates={checkToolUpdates}
               onNavigateSettings={() => setActivePage('settings')}
             />
           )}

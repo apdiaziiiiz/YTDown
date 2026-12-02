@@ -6,6 +6,10 @@ export function AnalyzeURL(arg1:string):Promise<models.VideoInfo>;
 
 export function CancelDownload(arg1:string):Promise<void>;
 
+export function CheckClipboardURL():Promise<string>;
+
+export function CheckToolUpdates():Promise<models.ToolUpdateInfo>;
+
 export function ClearCompleted():Promise<void>;
 
 export function ClearHistory():Promise<void>;
@@ -24,6 +28,8 @@ export function OpenFile(arg1:string):Promise<void>;
 
 export function OpenFolder(arg1:string):Promise<void>;
 
+export function PauseDownload(arg1:string):Promise<void>;
+
 export function RefreshToolStatus():Promise<models.ToolsStatus>;
 
 export function RemoveHistoryItem(arg1:string):Promise<void>;
@@ -31,6 +37,8 @@ export function RemoveHistoryItem(arg1:string):Promise<void>;
 export function RemoveQueueItem(arg1:string):Promise<void>;
 
 export function ResetConfig():Promise<models.AppConfig>;
+
+export function ResumeDownload(arg1:string):Promise<void>;
 
 export function RetryAllFailed():Promise<void>;
 

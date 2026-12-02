@@ -138,6 +138,28 @@ export namespace models {
 	        this.error = source["error"];
 	    }
 	}
+	export class ToolUpdateInfo {
+	    name: string;
+	    currentVersion: string;
+	    latestVersion: string;
+	    updateAvailable: boolean;
+	    releaseUrl: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ToolUpdateInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ToolsStatus {
 	    ytDlp: ToolInfo;
 	    ffmpeg: ToolInfo;

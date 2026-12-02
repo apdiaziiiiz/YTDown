@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"strings"
 	"sync"
+	"time"
 
 	"YoutubeDownloader/internal/config"
 	"YoutubeDownloader/internal/downloader"
@@ -56,6 +59,7 @@ func (a *App) startup(ctx context.Context) {
 	a.dlManager.SetContext(ctx)
 
 	a.RefreshToolStatus()
+	go a.watchClipboard()
 }
 
 // GetConfig returns the current application configuration.
@@ -87,6 +91,13 @@ func (a *App) SaveConfig(cfg models.AppConfig) (models.AppConfig, error) {
 	saved, err := a.cfgManager.Save(cfg)
 	if err != nil {
 		return saved, err
+	}
+
+	if saved.DownloadDir != "" {
+		_ = os.MkdirAll(saved.DownloadDir, 0o755)
+	}
+	if a.dlManager != nil {
+		a.dlManager.Dispatch()
 	}
 
 	a.RefreshToolStatus()
@@ -170,6 +181,98 @@ func (a *App) CancelDownload(id string) {
 	if a.dlManager != nil {
 		a.dlManager.Cancel(id)
 	}
+}
+
+// PauseDownload pauses an active or waiting download while preserving partial files.
+func (a *App) PauseDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Pause(id)
+	}
+}
+
+// ResumeDownload resumes a paused download.
+func (a *App) ResumeDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Resume(id)
+	}
+}
+
+// CheckToolUpdates checks whether a newer version of yt-dlp is available upstream.
+func (a *App) CheckToolUpdates() models.ToolUpdateInfo {
+	status := a.GetToolStatus()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tools.CheckYtDlpUpdate(ctx, status.YtDlp.Version)
+}
+
+// CheckClipboardURL inspects the system clipboard and returns a supported video URL if present.
+func (a *App) CheckClipboardURL() string {
+	if a.ctx == nil {
+		return ""
+	}
+	text, err := runtime.ClipboardGetText(a.ctx)
+	if err != nil {
+		return ""
+	}
+	return extractSupportedVideoURL(text)
+}
+
+func (a *App) watchClipboard() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	var lastSeen string
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-ticker.C:
+			if !a.GetConfig().CheckClipboard {
+				continue
+			}
+			detected := a.CheckClipboardURL()
+			if detected != "" && detected != lastSeen {
+				lastSeen = detected
+				runtime.EventsEmit(a.ctx, "clipboard:url", detected)
+			}
+		}
+	}
+}
+
+var supportedVideoHosts = []string{
+	"youtube.com",
+	"youtu.be",
+	"music.youtube.com",
+	"vimeo.com",
+	"twitch.tv",
+	"tiktok.com",
+	"twitter.com",
+	"x.com",
+	"soundcloud.com",
+	"dailymotion.com",
+	"facebook.com",
+	"instagram.com",
+	"reddit.com",
+}
+
+func extractSupportedVideoURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \n\r\t") {
+		return ""
+	}
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	for _, allowed := range supportedVideoHosts {
+		if host == allowed || strings.HasSuffix(host, "."+allowed) {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // RetryDownload retries a failed download.

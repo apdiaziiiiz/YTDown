@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,4 +168,52 @@ func parseFfmpegVersion(output string) string {
 		}
 	}
 	return firstLine
+}
+
+// CheckYtDlpUpdate queries GitHub Releases to see if a newer yt-dlp version is available.
+func CheckYtDlpUpdate(ctx context.Context, currentVersion string) models.ToolUpdateInfo {
+	result := models.ToolUpdateInfo{
+		Name:           "yt-dlp",
+		CurrentVersion: strings.TrimSpace(currentVersion),
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", nil)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "VideoDownloader")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		result.Error = fmt.Sprintf("Failed to check updates: %v", err)
+		return result
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		result.Error = fmt.Sprintf("Update check returned HTTP %d", resp.StatusCode)
+		return result
+	}
+
+	var release struct {
+		TagName string `json:"tag_name"`
+		HTMLURL string `json:"html_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+		result.Error = fmt.Sprintf("Failed to parse update response: %v", err)
+		return result
+	}
+
+	latest := strings.TrimSpace(release.TagName)
+	result.LatestVersion = latest
+	result.ReleaseURL = release.HTMLURL
+	if latest != "" && result.CurrentVersion != "" && latest != result.CurrentVersion {
+		result.UpdateAvailable = latest > result.CurrentVersion
+	}
+	return result
 }

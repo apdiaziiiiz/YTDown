@@ -11,6 +11,8 @@ import {
   StartDownload as GoStartDownload,
   GetQueue as GoGetQueue,
   CancelDownload as GoCancelDownload,
+  PauseDownload as GoPauseDownload,
+  ResumeDownload as GoResumeDownload,
   RetryDownload as GoRetryDownload,
   RemoveQueueItem as GoRemoveQueueItem,
   RetryAllFailed as GoRetryAllFailed,
@@ -20,6 +22,8 @@ import {
   ClearHistory as GoClearHistory,
   OpenFolder as GoOpenFolder,
   OpenFile as GoOpenFile,
+  CheckToolUpdates as GoCheckToolUpdates,
+  CheckClipboardURL as GoCheckClipboardURL,
 } from '../../wailsjs/go/main/App';
 import {
   EventsOn,
@@ -101,6 +105,31 @@ export async function getQueue() {
 
 export async function cancelDownload(id) {
   if (hasWails()) return GoCancelDownload(id);
+}
+
+export async function pauseDownload(id) {
+  if (hasWails()) return GoPauseDownload(id);
+}
+
+export async function resumeDownload(id) {
+  if (hasWails()) return GoResumeDownload(id);
+}
+
+export async function checkToolUpdates() {
+  if (hasWails()) return GoCheckToolUpdates();
+  return null;
+}
+
+export async function checkClipboardURL() {
+  if (hasWails()) return GoCheckClipboardURL();
+  return '';
+}
+
+export function onClipboardUrl(callback) {
+  if (typeof window !== 'undefined' && window.runtime?.EventsOn) {
+    return EventsOn('clipboard:url', callback);
+  }
+  return () => {};
 }
 
 export async function retryDownload(id) {

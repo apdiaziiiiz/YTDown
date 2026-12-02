@@ -264,6 +264,50 @@ func (m *Manager) Cancel(id string) {
 	m.dispatch()
 }
 
+// Dispatch triggers queue scheduling up to MaxConcurrentDownloads.
+func (m *Manager) Dispatch() {
+	m.dispatch()
+}
+
+// Pause stops an active download while preserving partial files so it can be resumed.
+func (m *Manager) Pause(id string) {
+	m.mu.Lock()
+	for _, item := range m.queue {
+		if item.ID == id && (item.Status == "downloading" || item.Status == "waiting") {
+			item.Status = "paused"
+			item.Speed = ""
+			item.Eta = ""
+			break
+		}
+	}
+	if cancel, ok := m.cancels[id]; ok {
+		cancel()
+		delete(m.cancels, id)
+	}
+	snapshot := m.snapshotQueueLocked()
+	m.mu.Unlock()
+
+	m.emitQueue(snapshot)
+	m.dispatch()
+}
+
+// Resume re-queues a paused download so yt-dlp continues from partial data.
+func (m *Manager) Resume(id string) {
+	m.mu.Lock()
+	for _, item := range m.queue {
+		if item.ID == id && item.Status == "paused" {
+			item.Status = "waiting"
+			item.Error = ""
+			break
+		}
+	}
+	snapshot := m.snapshotQueueLocked()
+	m.mu.Unlock()
+
+	m.emitQueue(snapshot)
+	m.dispatch()
+}
+
 // Retry resets a failed download back to waiting and dispatches it.
 func (m *Manager) Retry(id string) {
 	m.mu.Lock()
@@ -533,6 +577,7 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 	outTemplate := filepath.Join(item.SaveDir, "%(title)s.%(ext)s")
 	args := []string{
+		"--continue",
 		"--newline",
 		"--no-playlist",
 		"--no-warnings",

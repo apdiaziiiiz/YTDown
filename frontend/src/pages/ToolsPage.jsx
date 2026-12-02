@@ -34,8 +34,15 @@ function ToolCard({ tool, description }) {
   );
 }
 
-export default function ToolsPage({ tools, onRefreshTools, onNavigateSettings }) {
+export default function ToolsPage({
+  tools,
+  onRefreshTools,
+  onCheckUpdates,
+  onNavigateSettings,
+}) {
   const [refreshing, setRefreshing] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState(null);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -43,6 +50,16 @@ export default function ToolsPage({ tools, onRefreshTools, onNavigateSettings })
       await onRefreshTools();
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await onCheckUpdates?.();
+      setUpdateInfo(info);
+    } finally {
+      setCheckingUpdate(false);
     }
   };
 
@@ -54,18 +71,38 @@ export default function ToolsPage({ tools, onRefreshTools, onNavigateSettings })
         <div>
           <h1 className="page-heading">External Tools</h1>
           <p className="page-subheading">
-            Inspect availability, resolved executable paths, and detected versions.
+            Inspect availability, resolved executable paths, and check for yt-dlp updates.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          disabled={refreshing}
-          onClick={handleRefresh}
-        >
-          {refreshing ? 'Checking...' : 'Refresh Status'}
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={checkingUpdate || !tools?.ytDlp?.available}
+            onClick={handleCheckUpdates}
+          >
+            {checkingUpdate ? 'Checking Updates...' : 'Check for Updates'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={refreshing}
+            onClick={handleRefresh}
+          >
+            {refreshing ? 'Checking...' : 'Refresh Status'}
+          </button>
+        </div>
       </div>
+
+      {updateInfo && (
+        <div className={`toast${updateInfo.error ? ' error' : ''}`}>
+          {updateInfo.error
+            ? updateInfo.error
+            : updateInfo.updateAvailable
+            ? `Newer yt-dlp version available: ${updateInfo.latestVersion} (current: ${updateInfo.currentVersion}). Run "winget upgrade yt-dlp" to update.`
+            : `yt-dlp is up to date (${updateInfo.currentVersion || updateInfo.latestVersion}).`}
+        </div>
+      )}
 
       <div className="tools-grid">
         <ToolCard

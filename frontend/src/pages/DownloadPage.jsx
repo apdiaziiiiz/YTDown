@@ -8,9 +8,13 @@ const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
 export default function DownloadPage({
   config,
   queue,
+  clipboardUrl,
+  onDismissClipboard,
   onBrowseDir,
   onAnalyzeUrl,
   onAddDownload,
+  onPauseQueueItem,
+  onResumeQueueItem,
   onCancelQueueItem,
   onRetryQueueItem,
   onRemoveQueueItem,
@@ -56,16 +60,16 @@ export default function DownloadPage({
     }
   };
 
-  const handleAnalyze = async (e) => {
-    e.preventDefault();
-    if (!url.trim()) {
+  const handleAnalyzeUrl = async (targetUrl) => {
+    const trimmed = (targetUrl || '').trim();
+    if (!trimmed) {
       setErrorMsg('Please paste a video URL first.');
       return;
     }
     setErrorMsg('');
     setAnalyzing(true);
     try {
-      const info = await onAnalyzeUrl(url.trim());
+      const info = await onAnalyzeUrl(trimmed);
       setVideoInfo({
         ...info,
         resolutions: info.resolutions?.length ? info.resolutions : ['Best available'],
@@ -76,6 +80,18 @@ export default function DownloadPage({
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const handleAnalyze = async (e) => {
+    e.preventDefault();
+    await handleAnalyzeUrl(url);
+  };
+
+  const handleUseClipboard = async () => {
+    if (!clipboardUrl) return;
+    setUrl(clipboardUrl);
+    onDismissClipboard?.();
+    await handleAnalyzeUrl(clipboardUrl);
   };
 
   const handleDownload = async () => {
@@ -124,6 +140,32 @@ export default function DownloadPage({
           {analyzing ? 'Analyzing...' : 'Analyze'}
         </button>
       </form>
+
+      {clipboardUrl && clipboardUrl !== url.trim() && (
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '10px 14px',
+          }}
+        >
+          <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ fontWeight: 600, marginRight: 8 }}>Clipboard URL detected:</span>
+            <span style={{ color: 'var(--text-secondary)' }}>{clipboardUrl}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleUseClipboard}>
+              Paste &amp; Analyze
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onDismissClipboard}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {errorMsg && <div className="toast error">{errorMsg}</div>}
 
@@ -253,6 +295,8 @@ export default function DownloadPage({
               <QueueCard
                 key={item.id}
                 item={item}
+                onPause={onPauseQueueItem}
+                onResume={onResumeQueueItem}
                 onCancel={onCancelQueueItem}
                 onRetry={onRetryQueueItem}
                 onRemove={onRemoveQueueItem}
