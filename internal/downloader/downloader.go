@@ -54,18 +54,19 @@ func AnalyzeURL(ctx context.Context, ytDlpPath, rawURL string) (models.VideoInfo
 		return models.VideoInfo{}, errors.New("URL must start with http:// or https://")
 	}
 
-	info := tools.DetectYtDlp(ctx, ytDlpPath)
-	if !info.Available {
-		return models.VideoInfo{}, fmt.Errorf("yt-dlp is not available: %s", info.Error)
+	resolvedYtDlp, err := tools.ResolveYtDlpPath(ytDlpPath)
+	if err != nil {
+		return models.VideoInfo{}, fmt.Errorf("yt-dlp is not available: %v", err)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, info.Path,
+	cmd := exec.CommandContext(runCtx, resolvedYtDlp,
 		"--dump-single-json",
 		"--no-playlist",
 		"--no-warnings",
+		"--no-config",
 		trimmed,
 	)
 	tools.ConfigureCmd(cmd)
@@ -392,10 +393,17 @@ func (m *Manager) Pause(id string) {
 		cancel()
 		delete(m.cancels, id)
 	}
+	doneCh := m.doneChans[id]
 	snapshot := m.snapshotQueueLocked()
 	m.mu.Unlock()
 
 	m.emitQueue(snapshot)
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
 	m.dispatch()
 }
 
@@ -526,7 +534,6 @@ func (m *Manager) dispatch() {
 		item := m.queue[i]
 		if item.Status == "waiting" {
 			item.Status = "downloading"
-			item.Progress = 0
 			active++
 			toStart = append(toStart, item)
 		}
@@ -544,10 +551,16 @@ func (m *Manager) dispatch() {
 
 func (m *Manager) runDownload(item *models.QueueItem) {
 	cfg := m.cfgMgr.Get()
-	toolStatus := tools.DetectAll(m.ctx, cfg.YtDlpPath, cfg.FfmpegPath)
-	if !toolStatus.YtDlp.Available {
+	ytDlpPath, err := tools.ResolveYtDlpPath(cfg.YtDlpPath)
+	if err != nil {
 		m.failItem(item.ID, "yt-dlp not found. Check Tools or Settings.")
 		return
+	}
+	ffmpegPath, ffmpegErr := tools.ResolveFfmpegPath(cfg.FfmpegPath)
+	ffmpegInfo := models.ToolInfo{
+		Name:      "FFmpeg",
+		Available: ffmpegErr == nil && ffmpegPath != "",
+		Path:      ffmpegPath,
 	}
 
 	if err := os.MkdirAll(item.SaveDir, 0o755); err != nil {
@@ -572,9 +585,13 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 		m.dispatch()
 	}()
 
-	args := buildYtDlpArgs(item, toolStatus.Ffmpeg)
-	cmd := exec.CommandContext(dlCtx, toolStatus.YtDlp.Path, args...)
+	args := buildYtDlpArgs(item, ffmpegInfo)
+	cmd := exec.CommandContext(dlCtx, ytDlpPath, args...)
 	tools.ConfigureCmd(cmd)
+	cmd.Cancel = func() error {
+		return tools.KillProcessTree(cmd)
+	}
+	cmd.WaitDelay = 2 * time.Second
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -699,6 +716,8 @@ func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 		"--newline",
 		"--no-playlist",
 		"--no-warnings",
+		"--no-config",
+		"-N", "4",
 		"-o", outTemplate,
 	}
 
@@ -733,9 +752,14 @@ func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 func (m *Manager) updateProgress(id string, pct float64, speed, eta string) {
 	now := time.Now()
 	m.mu.Lock()
+	foundActive := false
 	for _, item := range m.queue {
 		if item.ID == id {
-			item.Status = "downloading"
+			if item.Status != "downloading" && item.Status != "processing" {
+				m.mu.Unlock()
+				return
+			}
+			foundActive = true
 			item.Progress = pct
 			if speed != "" {
 				item.Speed = speed
@@ -746,7 +770,7 @@ func (m *Manager) updateProgress(id string, pct float64, speed, eta string) {
 			break
 		}
 	}
-	shouldEmit := pct >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond
+	shouldEmit := foundActive && (pct >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond)
 	var snapshot []models.QueueItem
 	if shouldEmit {
 		m.lastEmit[id] = now
@@ -761,13 +785,23 @@ func (m *Manager) updateProgress(id string, pct float64, speed, eta string) {
 
 func (m *Manager) updateProcessing(id, statusText string) {
 	m.mu.Lock()
+	foundActive := false
 	for _, item := range m.queue {
 		if item.ID == id {
+			if item.Status != "downloading" && item.Status != "processing" {
+				m.mu.Unlock()
+				return
+			}
+			foundActive = true
 			item.Status = "processing"
 			item.Progress = 100
 			item.StatusText = statusText
 			break
 		}
+	}
+	if !foundActive {
+		m.mu.Unlock()
+		return
 	}
 	snapshot := m.snapshotQueueLocked()
 	m.mu.Unlock()

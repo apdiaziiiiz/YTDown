@@ -24,6 +24,16 @@ func DetectAll(ctx context.Context, ytDlpCustomPath, ffmpegCustomPath string) mo
 	}
 }
 
+// ResolveYtDlpPath resolves the yt-dlp executable path without spawning a version subprocess.
+func ResolveYtDlpPath(customPath string) (string, error) {
+	return resolveExecutable("yt-dlp", customPath)
+}
+
+// ResolveFfmpegPath resolves the FFmpeg executable path without spawning a version subprocess.
+func ResolveFfmpegPath(customPath string) (string, error) {
+	return resolveExecutable("ffmpeg", customPath)
+}
+
 // DetectYtDlp checks whether yt-dlp is available and retrieves its version.
 func DetectYtDlp(ctx context.Context, customPath string) models.ToolInfo {
 	info := models.ToolInfo{

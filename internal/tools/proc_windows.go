@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -18,6 +19,17 @@ func configureCmd(cmd *exec.Cmd) {
 // ConfigureCmd hides the console window for child CLI processes on Windows.
 func ConfigureCmd(cmd *exec.Cmd) {
 	configureCmd(cmd)
+}
+
+// KillProcessTree terminates a process and all of its child processes on Windows.
+func KillProcessTree(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	configureCmd(kill)
+	_ = kill.Run()
+	return cmd.Process.Kill()
 }
 
 func findFallbackExecutable(defaultName string) string {

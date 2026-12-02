@@ -244,3 +244,21 @@ func TestHumanizeErrorMessages(t *testing.T) {
 		t.Fatalf("unexpected 403 error message: %q", got)
 	}
 }
+
+func TestUpdateProgressDoesNotOverwritePausedStatus(t *testing.T) {
+	mgr := &Manager{
+		lastEmit: make(map[string]time.Time),
+		queue: []*models.QueueItem{
+			{
+				ID:       "q-paused",
+				Status:   "paused",
+				Progress: 42,
+			},
+		},
+	}
+
+	mgr.updateProgress("q-paused", 45, "5.0 MB/s", "00:20")
+	if mgr.queue[0].Status != "paused" || mgr.queue[0].Progress != 42 {
+		t.Fatalf("expected paused item to remain untouched, got %+v", mgr.queue[0])
+	}
+}
