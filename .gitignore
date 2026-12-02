@@ -1,0 +1,100 @@
+
+# =====================================
+# Go
+# =====================================
+
+# Compiled executables
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+
+# Go temporary files
+*.out
+coverage.out
+coverage.html
+
+# Go workspace
+go.work
+go.work.sum
+
+# =====================================
+# Wails build files
+# =====================================
+
+/build/bin/
+/build/bin-*/
+/build/windows/installer/
+
+# =====================================
+# React / Node.js
+# =====================================
+
+node_modules/
+frontend/node_modules/
+
+# Production build
+frontend/dist/
+frontend/build/
+
+# Vite cache
+frontend/.vite/
+
+# npm logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# =====================================
+# Environment files
+# =====================================
+
+.env
+.env.*
+!.env.example
+
+# =====================================
+# IDE and editor
+# =====================================
+
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+.idea/
+*.swp
+*.swo
+
+# =====================================
+# Operating system
+# =====================================
+
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# =====================================
+# Temporary files
+# =====================================
+
+*.tmp
+*.temp
+*.log
+
+# =====================================
+# Local application data
+# =====================================
+
+data/
+logs/
+temp/
+downloads/
+
+# =====================================
+# Backup files
+# =====================================
+
+*.bak
+*.old
+*~
