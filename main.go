@@ -20,6 +20,7 @@ func main() {
 		Height:    760,
 		MinWidth:  920,
 		MinHeight: 620,
+		Frameless: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

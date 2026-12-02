@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import './App.css';
 import Sidebar from './components/Sidebar';
 import StatusBar from './components/StatusBar';
+import WindowControls from './components/WindowControls';
 import DownloadPage from './pages/DownloadPage';
 import QueuePage from './pages/QueuePage';
 import HistoryPage from './pages/HistoryPage';
@@ -129,6 +130,7 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="app-title">Video Downloader</div>
+        <WindowControls />
       </header>
 
       <div className="app-body">

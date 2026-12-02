@@ -21,7 +21,13 @@ import {
   OpenFolder as GoOpenFolder,
   OpenFile as GoOpenFile,
 } from '../../wailsjs/go/main/App';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import {
+  EventsOn,
+  WindowMinimise,
+  WindowToggleMaximise,
+  WindowIsMaximised,
+  Quit,
+} from '../../wailsjs/runtime/runtime';
 
 const hasWails = () => typeof window !== 'undefined' && Boolean(window.go?.main?.App);
 
@@ -153,4 +159,29 @@ export function onHistoryUpdated(callback) {
     return EventsOn('history:updated', callback);
   }
   return () => {};
+}
+
+export function windowMinimise() {
+  if (typeof window !== 'undefined' && window.runtime?.WindowMinimise) {
+    WindowMinimise();
+  }
+}
+
+export function windowToggleMaximise() {
+  if (typeof window !== 'undefined' && window.runtime?.WindowToggleMaximise) {
+    WindowToggleMaximise();
+  }
+}
+
+export async function windowIsMaximised() {
+  if (typeof window !== 'undefined' && window.runtime?.WindowIsMaximised) {
+    return WindowIsMaximised();
+  }
+  return false;
+}
+
+export function windowClose() {
+  if (typeof window !== 'undefined' && window.runtime?.Quit) {
+    Quit();
+  }
 }
