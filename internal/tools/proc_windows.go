@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -20,6 +21,17 @@ func ConfigureCmd(cmd *exec.Cmd) {
 	configureCmd(cmd)
 }
 
+// KillProcessTree terminates a process and all of its child processes on Windows.
+func KillProcessTree(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	configureCmd(kill)
+	_ = kill.Run()
+	return cmd.Process.Kill()
+}
+
 func findFallbackExecutable(defaultName string) string {
 	exeName := defaultName
 	if !strings.HasSuffix(strings.ToLower(exeName), ".exe") {
@@ -29,7 +41,11 @@ func findFallbackExecutable(defaultName string) string {
 	var candidates []string
 
 	if selfExe, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(selfExe), exeName))
+		exeDir := filepath.Dir(selfExe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "tools", exeName),
+			filepath.Join(exeDir, exeName),
+		)
 	}
 
 	localAppData := os.Getenv("LOCALAPPDATA")
