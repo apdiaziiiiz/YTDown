@@ -1324,6 +1324,38 @@ func (m *Manager) loadPlaylistState() {
 			m.playlistHistory = hist
 		}
 	}
+	m.cleanupPlaylistHistory()
+}
+
+func (m *Manager) cleanupPlaylistHistory() {
+	cfg := m.cfgMgr.Get()
+	retention := cfg.HistoryRetention
+	if retention < 0 {
+		return // Never delete
+	}
+	if retention == 0 {
+		// Session only - clear all playlist history on startup
+		m.playlistHistory = nil
+		m.savePlaylistHistoryLocked()
+		return
+	}
+	// 1-7 days: keep only items within retention period
+	cutoff := time.Now().AddDate(0, 0, -retention)
+	filtered := m.playlistHistory[:0]
+	for _, h := range m.playlistHistory {
+		t, err := time.Parse("2006-01-02 15:04:05", h.CreatedAt)
+		if err != nil {
+			filtered = append(filtered, h)
+			continue
+		}
+		if t.After(cutoff) {
+			filtered = append(filtered, h)
+		}
+	}
+	if len(filtered) != len(m.playlistHistory) {
+		m.playlistHistory = filtered
+		m.savePlaylistHistoryLocked()
+	}
 }
 
 func (m *Manager) savePlaylistQueueLocked() {
