@@ -95,24 +95,28 @@ export default function PlaylistQueueCard({
         </div>
 
         <div className="playlist-queue-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={isFirst}
-            onClick={() => onMoveUp?.(playlist.id)}
-            title="Move up in queue"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={isLast}
-            onClick={() => onMoveDown?.(playlist.id)}
-            title="Move down in queue"
-          >
-            ↓
-          </button>
+          {!isFinished && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isFirst}
+                onClick={() => onMoveUp?.(playlist.id)}
+                title="Move up in queue"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isLast}
+                onClick={() => onMoveDown?.(playlist.id)}
+                title="Move down in queue"
+              >
+                ↓
+              </button>
+            </>
+          )}
 
           {(isDownloading || isWaiting) && (
             <button
@@ -141,13 +145,15 @@ export default function PlaylistQueueCard({
               Retry Failed
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => onOpenFolder?.(playlist.saveDir)}
-          >
-            Open Folder
-          </button>
+          {(playlist.status === 'completed' || playlist.status === 'completed_with_errors') && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onOpenFolder?.(playlist.saveDir)}
+            >
+              Open Folder
+            </button>
+          )}
           <button
             type="button"
             className={isFinished ? 'btn btn-secondary btn-sm' : 'btn btn-danger-outline btn-sm'}

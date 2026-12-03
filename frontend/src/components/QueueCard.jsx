@@ -12,7 +12,7 @@ export default function QueueCard({
   const isDownloading = item.status === 'downloading';
   const isPaused = item.status === 'paused';
   const isProcessing = item.status === 'processing';
-  const isFailed = item.status === 'failed';
+  const isFailed = item.status === 'failed' || item.status === 'cancelled';
   const isCompleted = item.status === 'completed';
   const isWaiting = item.status === 'waiting';
 
