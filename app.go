@@ -545,7 +545,7 @@ func (a *App) OpenFile(filePath, saveDir, title string) error {
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "windows":
-		cmd = exec.Command("explorer", resolved)
+		cmd = exec.Command("cmd", "/c", "start", "", resolved)
 	case "darwin":
 		cmd = exec.Command("open", resolved)
 	default:
