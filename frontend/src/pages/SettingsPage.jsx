@@ -229,6 +229,27 @@ export default function SettingsPage({
               <span className="settings-label">Detect supported video URLs from clipboard</span>
             </label>
           </div>
+
+           <div className="settings-field">
+            <label className="settings-label" htmlFor="cfg-history-retention">
+              History Retention
+            </label>
+            <select
+              id="cfg-history-retention"
+              className="select-input"
+              value={form.historyRetention || '7'}
+              onChange={(e) => updateField('historyRetention', e.target.value)}
+            >
+              <option value="0">This session only</option>
+              <option value="1">1 day</option>
+              <option value="2">2 days</option>
+              <option value="3">3 days</option>
+              <option value="4">4 days</option>
+              <option value="5">5 days</option>
+              <option value="6">6 days</option>
+              <option value="7">7 days</option>
+            </select>
+           </div>
         </div>
 
         <div
