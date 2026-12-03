@@ -4,7 +4,6 @@ import Sidebar from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import WindowControls from './components/WindowControls';
 import DownloadPage from './pages/DownloadPage';
-import QueuePage from './pages/QueuePage';
 import HistoryPage from './pages/HistoryPage';
 import SettingsPage from './pages/SettingsPage';
 import ToolsPage from './pages/ToolsPage';
@@ -30,15 +29,11 @@ import {
   cancelPlaylistItem,
   retryPlaylistItem,
   retryPlaylistFailed,
-  clearCompletedPlaylists,
-  clearPlaylistQueue,
   cancelDownload,
   pauseDownload,
   resumeDownload,
   retryDownload,
   removeQueueItem,
-  retryAllFailed,
-  clearCompleted,
   getHistory,
   getPlaylistHistory,
   removeHistoryItem,
@@ -195,7 +190,7 @@ export default function App() {
 
   const handleRetryPlaylistHistoryFailed = async (histId) => {
     await retryPlaylistHistoryFailed(histId);
-    setActivePage('queue');
+    setActivePage('download');
   };
 
   const handleRedownload = async (histItem) => {
@@ -207,7 +202,7 @@ export default function App() {
       format: histItem.format,
       saveDir: histItem.saveDir,
     });
-    setActivePage('queue');
+    setActivePage('download');
   };
 
   const activeDownloadCount =
@@ -238,7 +233,6 @@ export default function App() {
         <Sidebar
           activePage={activePage}
           onNavigate={setActivePage}
-          queueCount={queue.length + playlistQueue.length}
         />
 
         <main className="main-content">
@@ -267,32 +261,6 @@ export default function App() {
               onResumePlaylistItem={resumePlaylistItem}
               onCancelPlaylistItem={cancelPlaylistItem}
               onRetryPlaylistItem={retryPlaylistItem}
-              onOpenFolder={openFolder}
-            />
-          )}
-
-          {activePage === 'queue' && (
-            <QueuePage
-              queue={queue}
-              playlistQueue={playlistQueue}
-              onPause={pauseDownload}
-              onResume={resumeDownload}
-              onCancel={cancelDownload}
-              onRetry={retryDownload}
-              onRemove={removeQueueItem}
-              onRetryAllFailed={retryAllFailed}
-              onClearCompleted={clearCompleted}
-              onMovePlaylistQueueItem={movePlaylistQueueItem}
-              onPausePlaylist={pausePlaylist}
-              onResumePlaylist={resumePlaylist}
-              onCancelPlaylist={cancelPlaylist}
-              onRetryPlaylistFailed={retryPlaylistFailed}
-              onPausePlaylistItem={pausePlaylistItem}
-              onResumePlaylistItem={resumePlaylistItem}
-              onCancelPlaylistItem={cancelPlaylistItem}
-              onRetryPlaylistItem={retryPlaylistItem}
-              onClearCompletedPlaylists={clearCompletedPlaylists}
-              onClearPlaylistQueue={clearPlaylistQueue}
               onOpenFolder={openFolder}
             />
           )}

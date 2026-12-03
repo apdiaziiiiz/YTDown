@@ -5,6 +5,8 @@ import PlaylistQueueCard from '../components/PlaylistQueueCard';
 const DEFAULT_QUALITIES = ['Best available', '2160p', '1440p', '1080p', '720p', '480p', '360p'];
 const VIDEO_FORMATS = ['MP4', 'MKV', 'WEBM'];
 const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
+const ACTIVE_ITEM_STATUSES = new Set(['waiting', 'downloading', 'processing', 'paused']);
+const ACTIVE_PLAYLIST_STATUSES = new Set(['waiting', 'downloading', 'paused']);
 
 function sanitizeFolderName(name) {
   return (name || 'Playlist')
@@ -584,58 +586,62 @@ export default function DownloadPage({
         </div>
       )}
 
-      {/* Playlist Queue Section (if any) */}
-      {playlistQueue.length > 0 && (
-        <div>
-          <h3 className="section-title">Playlist Queue ({playlistQueue.length})</h3>
-          <div className="queue-list" style={{ marginTop: 10 }}>
-            {playlistQueue.map((pl, idx) => (
-              <PlaylistQueueCard
-                key={pl.id}
-                playlist={pl}
-                isFirst={idx === 0}
-                isLast={idx === playlistQueue.length - 1}
-                onMoveUp={(id) => onMovePlaylistQueueItem?.(id, 'up')}
-                onMoveDown={(id) => onMovePlaylistQueueItem?.(id, 'down')}
-                onPausePlaylist={onPausePlaylist}
-                onResumePlaylist={onResumePlaylist}
-                onCancelPlaylist={onCancelPlaylist}
-                onRetryPlaylistFailed={onRetryPlaylistFailed}
-                onPauseItem={onPausePlaylistItem}
-                onResumeItem={onResumePlaylistItem}
-                onCancelItem={onCancelPlaylistItem}
-                onRetryItem={onRetryPlaylistItem}
-                onOpenFolder={onOpenFolder}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Single Video Queue Section */}
-      <div>
-        <h3 className="section-title">Queue</h3>
-        <div className="queue-list" style={{ marginTop: 10 }}>
-          {queue.length === 0 ? (
-            <div className="card empty-state">
-              No individual downloads in queue. Paste a URL above and click Download to begin.
+      {/* Active Playlist Downloads (if any) */}
+      {(() => {
+        const activePlaylists = playlistQueue.filter((pl) => ACTIVE_PLAYLIST_STATUSES.has(pl.status));
+        if (activePlaylists.length === 0) return null;
+        return (
+          <div>
+            <h3 className="section-title">Active Playlists ({activePlaylists.length})</h3>
+            <div className="queue-list" style={{ marginTop: 10 }}>
+              {activePlaylists.map((pl, idx) => (
+                <PlaylistQueueCard
+                  key={pl.id}
+                  playlist={pl}
+                  isFirst={idx === 0}
+                  isLast={idx === activePlaylists.length - 1}
+                  onMoveUp={(id) => onMovePlaylistQueueItem?.(id, 'up')}
+                  onMoveDown={(id) => onMovePlaylistQueueItem?.(id, 'down')}
+                  onPausePlaylist={onPausePlaylist}
+                  onResumePlaylist={onResumePlaylist}
+                  onCancelPlaylist={onCancelPlaylist}
+                  onRetryPlaylistFailed={onRetryPlaylistFailed}
+                  onPauseItem={onPausePlaylistItem}
+                  onResumeItem={onResumePlaylistItem}
+                  onCancelItem={onCancelPlaylistItem}
+                  onRetryItem={onRetryPlaylistItem}
+                  onOpenFolder={onOpenFolder}
+                />
+              ))}
             </div>
-          ) : (
-            queue.map((item) => (
-              <QueueCard
-                key={item.id}
-                item={item}
-                onPause={onPauseQueueItem}
-                onResume={onResumeQueueItem}
-                onCancel={onCancelQueueItem}
-                onRetry={onRetryQueueItem}
-                onRemove={onRemoveQueueItem}
-                onOpenFolder={onOpenFolder}
-              />
-            ))
-          )}
-        </div>
-      </div>
+          </div>
+        );
+      })()}
+
+      {/* Active Individual Downloads (if any) */}
+      {(() => {
+        const activeQueue = queue.filter((item) => ACTIVE_ITEM_STATUSES.has(item.status));
+        if (activeQueue.length === 0) return null;
+        return (
+          <div>
+            <h3 className="section-title">Active Downloads ({activeQueue.length})</h3>
+            <div className="queue-list" style={{ marginTop: 10 }}>
+              {activeQueue.map((item) => (
+                <QueueCard
+                  key={item.id}
+                  item={item}
+                  onPause={onPauseQueueItem}
+                  onResume={onResumeQueueItem}
+                  onCancel={onCancelQueueItem}
+                  onRetry={onRetryQueueItem}
+                  onRemove={onRemoveQueueItem}
+                  onOpenFolder={onOpenFolder}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
