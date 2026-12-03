@@ -11,6 +11,7 @@ export default function HistoryPage({
   onRemovePlaylistHistoryItem,
   onClearPlaylistHistory,
   onRetryPlaylistHistoryFailed,
+  pushNotification,
 }) {
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
@@ -287,7 +288,13 @@ export default function HistoryPage({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => onOpenFile(item.filePath, item.saveDir, item.title)}
+                      onClick={async () => {
+                        try {
+                          await onOpenFile(item.filePath, item.saveDir, item.title);
+                        } catch (err) {
+                          pushNotification?.('error', 'File Not Found', 'Video may have been deleted or moved');
+                        }
+                      }}
                     >
                       Open File
                     </button>

@@ -277,6 +277,7 @@ export default function App() {
               onRemovePlaylistHistoryItem={removePlaylistHistoryItem}
               onClearPlaylistHistory={clearPlaylistHistory}
               onRetryPlaylistHistoryFailed={handleRetryPlaylistHistoryFailed}
+              pushNotification={pushNotification}
             />
           )}
 
