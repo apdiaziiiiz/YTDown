@@ -1118,6 +1118,40 @@ func (m *Manager) loadHistory() {
 	if err := json.Unmarshal(data, &items); err == nil {
 		m.history = items
 	}
+	m.cleanupHistory()
+}
+
+func (m *Manager) cleanupHistory() {
+	cfg := m.cfgMgr.Get()
+	retention := cfg.HistoryRetention
+	if retention < 0 {
+		return // Never delete
+	}
+	if retention == 0 {
+		// Session only - clear all history on startup
+		m.history = nil
+		m.saveHistoryLocked()
+		return
+	}
+	// 1-7 days: keep only items within retention period
+	cutoff := time.Now().AddDate(0, 0, -retention)
+	filtered := m.history[:0]
+	for _, h := range m.history {
+		// Parse CreatedAt (format: "2006-01-02 15:04:05")
+		t, err := time.Parse("2006-01-02 15:04:05", h.CreatedAt)
+		if err != nil {
+			// If we can't parse, keep the item
+			filtered = append(filtered, h)
+			continue
+		}
+		if t.After(cutoff) {
+			filtered = append(filtered, h)
+		}
+	}
+	if len(filtered) != len(m.history) {
+		m.history = filtered
+		m.saveHistoryLocked()
+	}
 }
 
 func (m *Manager) saveHistoryLocked() {

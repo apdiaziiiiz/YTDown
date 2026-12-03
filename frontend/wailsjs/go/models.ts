@@ -143,6 +143,7 @@ export namespace models {
 	    ytDlpPath: string;
 	    ffmpegPath: string;
 	    checkClipboard: boolean;
+	    historyRetention: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
@@ -160,6 +161,7 @@ export namespace models {
 	        this.ytDlpPath = source["ytDlpPath"];
 	        this.ffmpegPath = source["ffmpegPath"];
 	        this.checkClipboard = source["checkClipboard"];
+	        this.historyRetention = source["historyRetention"];
 	    }
 	}
 	export class DownloadRequest {

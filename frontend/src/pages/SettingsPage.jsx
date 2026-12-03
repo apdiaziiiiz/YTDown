@@ -34,6 +34,7 @@ export default function SettingsPage({
       await onSaveConfig({
         ...form,
         maxConcurrentDownloads: Number(form.maxConcurrentDownloads) || 2,
+        historyRetention: form.historyRetention !== undefined && form.historyRetention !== '' ? Number(form.historyRetention) : 7,
       });
       setNotice({ type: 'success', text: 'Settings saved and tool paths verified.' });
     } catch (err) {
@@ -237,7 +238,7 @@ export default function SettingsPage({
             <select
               id="cfg-history-retention"
               className="select-input"
-              value={form.historyRetention || '7'}
+              value={form.historyRetention !== undefined && form.historyRetention !== '' ? form.historyRetention : '7'}
               onChange={(e) => updateField('historyRetention', e.target.value)}
             >
               <option value="0">This session only</option>

@@ -12,6 +12,7 @@ type AppConfig struct {
 	YtDlpPath              string `json:"ytDlpPath"`
 	FfmpegPath             string `json:"ffmpegPath"`
 	CheckClipboard         bool   `json:"checkClipboard"`
+	HistoryRetention       int    `json:"historyRetention"` // 0=session, 1-7 days, -1=never
 }
 
 // ToolInfo describes the availability and version details of an external CLI tool.

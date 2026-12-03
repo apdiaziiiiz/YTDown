@@ -41,6 +41,7 @@ func DefaultConfig() models.AppConfig {
 		YtDlpPath:              "",
 		FfmpegPath:             "",
 		CheckClipboard:         true,
+		HistoryRetention:       7,
 	}
 }
 
@@ -164,6 +165,10 @@ func normalize(cfg, defaults models.AppConfig) models.AppConfig {
 	}
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = defaults.Theme
+	}
+	// HistoryRetention: 0=session, 1-7 days, -1=never
+	if cfg.HistoryRetention < -1 || cfg.HistoryRetention > 7 {
+		cfg.HistoryRetention = defaults.HistoryRetention
 	}
 	return cfg
 }
