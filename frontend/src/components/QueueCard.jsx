@@ -1,7 +1,18 @@
-export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFolder }) {
+import StageStepper from './StageStepper';
+
+export default function QueueCard({
+  item,
+  onPause,
+  onResume,
+  onCancel,
+  onRetry,
+  onRemove,
+  onOpenFolder,
+}) {
   const isDownloading = item.status === 'downloading';
+  const isPaused = item.status === 'paused';
   const isProcessing = item.status === 'processing';
-  const isFailed = item.status === 'failed';
+  const isFailed = item.status === 'failed' || item.status === 'cancelled';
   const isCompleted = item.status === 'completed';
   const isWaiting = item.status === 'waiting';
 
@@ -13,7 +24,10 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
           {isFailed ? (
             <>
               <span className="queue-card-meta-sep"> · </span>
-              <span className="queue-error-inline">{item.error}</span>
+              <span className="queue-error-inline">
+                {item.failedStage ? `Failed at ${item.failedStage}: ` : ''}
+                {item.error}
+              </span>
             </>
           ) : (
             <span className="queue-card-meta-sep">
@@ -23,15 +37,42 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
           )}
         </div>
 
-        <div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {isDownloading && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onCancel?.(item.id)}
-            >
-              Cancel
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onPause?.(item.id)}
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onCancel?.(item.id)}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+          {isPaused && (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onResume?.(item.id)}
+              >
+                Resume
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onCancel?.(item.id)}
+              >
+                Cancel
+              </button>
+            </>
           )}
           {isProcessing && (
             <span className="queue-processing-text">
@@ -57,7 +98,7 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
             </button>
           )}
           {isCompleted && (
-            <div style={{ display: 'flex', gap: 8 }}>
+            <>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -72,26 +113,43 @@ export default function QueueCard({ item, onCancel, onRetry, onRemove, onOpenFol
               >
                 Dismiss
               </button>
-            </div>
+            </>
           )}
         </div>
       </div>
 
-      {isDownloading && (
+      {(isDownloading || isPaused || isProcessing) && (
         <>
+          <StageStepper stages={item.stages} />
           <div className="progress-track">
             <div
               className="progress-fill"
-              style={{ width: `${Math.min(100, Math.max(0, item.progress))}%` }}
+              style={{
+                width: `${Math.min(100, Math.max(0, item.progress))}%`,
+                opacity: isPaused ? 0.5 : 1,
+              }}
             />
           </div>
           <div className="queue-card-bottom">
-            <span>Downloading · {Math.round(item.progress)}%</span>
             <span>
-              {item.speed} · {item.eta} left
+              {isPaused
+                ? 'Paused'
+                : item.currentStage || (isProcessing ? 'Processing' : 'Downloading')}{' '}
+              · {Math.round(item.progress)}% overall
+            </span>
+            <span>
+              {isPaused
+                ? 'Ready to resume'
+                : isProcessing
+                ? item.statusText || 'Processing...'
+                : `${item.speed || '—'} · ${item.eta || '--:--'} left`}
             </span>
           </div>
         </>
+      )}
+
+      {isFailed && item.stages && item.stages.length > 0 && (
+        <StageStepper stages={item.stages} />
       )}
 
       {isWaiting && (

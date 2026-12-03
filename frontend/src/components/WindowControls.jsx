@@ -6,7 +6,7 @@ import {
   windowClose,
 } from '../services/wailsBridge';
 
-export default function WindowControls() {
+export default function WindowControls({ onClose }) {
   const [maximized, setMaximized] = useState(false);
 
   const syncMaximized = async () => {
@@ -61,7 +61,7 @@ export default function WindowControls() {
       <button
         type="button"
         className="win-btn win-btn-close"
-        onClick={windowClose}
+        onClick={() => (onClose ? onClose() : windowClose())}
         title="Close"
         aria-label="Close window"
       >

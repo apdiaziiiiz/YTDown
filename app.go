@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"strings"
 	"sync"
+	"time"
 
 	"YoutubeDownloader/internal/config"
 	"YoutubeDownloader/internal/downloader"
@@ -17,9 +21,11 @@ import (
 
 // App struct exposes backend services to the React frontend via Wails bindings.
 type App struct {
-	ctx        context.Context
-	cfgManager *config.Manager
-	dlManager  *downloader.Manager
+	ctx              context.Context
+	cfgManager       *config.Manager
+	dlManager        *downloader.Manager
+	emitFn           func(event string, data ...interface{})
+	closingConfirmed bool
 
 	toolsMu    sync.RWMutex
 	toolStatus models.ToolsStatus
@@ -30,12 +36,22 @@ func NewApp() *App {
 	return &App{}
 }
 
+func (a *App) emit(event string, data ...interface{}) {
+	if a.emitFn != nil {
+		a.emitFn(event, data...)
+		return
+	}
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, event, data...)
+	}
+}
+
 // startup is called when the app starts. It initializes configuration, download manager, and detects external tools.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
 	mgr, err := config.NewManager()
-	if err != nil {
+	if err != nil && a.emitFn == nil {
 		runtime.LogWarningf(ctx, "Failed to load config, using defaults: %v", err)
 	}
 	a.cfgManager = mgr
@@ -43,19 +59,66 @@ func (a *App) startup(ctx context.Context) {
 	a.dlManager = downloader.NewManager(
 		mgr,
 		func(items []models.QueueItem) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "queue:updated", items)
-			}
+			a.emit("queue:updated", items)
 		},
 		func(items []models.HistoryItem) {
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "history:updated", items)
-			}
+			a.emit("history:updated", items)
+		},
+	)
+	a.dlManager.SetPlaylistCallbacks(
+		func(items []models.PlaylistQueue) {
+			a.emit("playlist_queue:updated", items)
+		},
+		func(items []models.PlaylistHistoryItem) {
+			a.emit("playlist_history:updated", items)
 		},
 	)
 	a.dlManager.SetContext(ctx)
 
 	a.RefreshToolStatus()
+	go a.watchClipboard()
+}
+
+// shutdown cleans up active download processes when the application exits.
+func (a *App) shutdown(_ context.Context) {
+	if a.dlManager != nil {
+		a.dlManager.Shutdown()
+	}
+}
+
+// beforeClose intercepts OS-level close requests (e.g. Alt+F4 or taskbar close)
+// when downloads are still running.
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	if a.closingConfirmed || a.dlManager == nil || !a.dlManager.HasActiveDownloads() {
+		return false
+	}
+
+	choice, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         "Active Downloads in Progress",
+		Message:       "Downloads are currently running. Closing now will stop them, delete temporary files, and save them as failed in History. Close anyway?",
+		Buttons:       []string{"Keep Downloading", "Stop & Close"},
+		DefaultButton: "Keep Downloading",
+		CancelButton:  "Keep Downloading",
+	})
+	if err != nil || choice != "Stop & Close" {
+		return true
+	}
+
+	a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
+	a.closingConfirmed = true
+	return false
+}
+
+// ConfirmCloseAndQuit stops active downloads, removes partial files, records them as failed, and quits.
+func (a *App) ConfirmCloseAndQuit() {
+	if a.dlManager != nil {
+		a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
+	}
+	a.closingConfirmed = true
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
 }
 
 // GetConfig returns the current application configuration.
@@ -87,6 +150,13 @@ func (a *App) SaveConfig(cfg models.AppConfig) (models.AppConfig, error) {
 	saved, err := a.cfgManager.Save(cfg)
 	if err != nil {
 		return saved, err
+	}
+
+	if saved.DownloadDir != "" {
+		_ = os.MkdirAll(saved.DownloadDir, 0o755)
+	}
+	if a.dlManager != nil {
+		a.dlManager.Dispatch()
 	}
 
 	a.RefreshToolStatus()
@@ -136,9 +206,7 @@ func (a *App) RefreshToolStatus() models.ToolsStatus {
 	a.toolStatus = status
 	a.toolsMu.Unlock()
 
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "tools:updated", status)
-	}
+	a.emit("tools:updated", status)
 	return status
 }
 
@@ -150,6 +218,136 @@ func (a *App) AnalyzeURL(rawURL string) (models.VideoInfo, error) {
 		ctx = context.Background()
 	}
 	return downloader.AnalyzeURL(ctx, cfg.YtDlpPath, rawURL)
+}
+
+// AnalyzeLink automatically detects whether rawURL is a single video or a playlist and returns metadata.
+func (a *App) AnalyzeLink(rawURL string) (models.AnalyzeResult, error) {
+	cfg := a.GetConfig()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return downloader.AnalyzeLink(ctx, cfg.YtDlpPath, rawURL)
+}
+
+// StartPlaylistDownload enqueues a playlist download job into the playlist queue.
+func (a *App) StartPlaylistDownload(req models.PlaylistDownloadRequest) (models.PlaylistQueue, error) {
+	return a.dlManager.EnqueuePlaylist(req)
+}
+
+// GetPlaylistQueue returns the current playlist queue.
+func (a *App) GetPlaylistQueue() []models.PlaylistQueue {
+	if a.dlManager == nil {
+		return []models.PlaylistQueue{}
+	}
+	return a.dlManager.GetPlaylistQueue()
+}
+
+// MovePlaylistQueueItem moves a playlist up or down in the queue.
+func (a *App) MovePlaylistQueueItem(plID, direction string) {
+	if a.dlManager != nil {
+		a.dlManager.MovePlaylistQueueItem(plID, direction)
+	}
+}
+
+// PausePlaylist pauses an active or waiting playlist.
+func (a *App) PausePlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.PausePlaylist(plID)
+	}
+}
+
+// ResumePlaylist resumes a paused playlist.
+func (a *App) ResumePlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.ResumePlaylist(plID)
+	}
+}
+
+// CancelPlaylist stops and removes a playlist from the queue.
+func (a *App) CancelPlaylist(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.CancelPlaylist(plID)
+	}
+}
+
+// PausePlaylistItem pauses a single video inside a playlist.
+func (a *App) PausePlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.PausePlaylistItem(plID, itemID)
+	}
+}
+
+// ResumePlaylistItem resumes a single video inside a playlist.
+func (a *App) ResumePlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.ResumePlaylistItem(plID, itemID)
+	}
+}
+
+// CancelPlaylistItem cancels a single video inside a playlist.
+func (a *App) CancelPlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.CancelPlaylistItem(plID, itemID)
+	}
+}
+
+// RetryPlaylistItem retries a failed or cancelled video inside a playlist.
+func (a *App) RetryPlaylistItem(plID, itemID string) {
+	if a.dlManager != nil {
+		a.dlManager.RetryPlaylistItem(plID, itemID)
+	}
+}
+
+// RetryPlaylistFailed retries all failed videos inside a queued playlist.
+func (a *App) RetryPlaylistFailed(plID string) {
+	if a.dlManager != nil {
+		a.dlManager.RetryPlaylistFailed(plID)
+	}
+}
+
+// ClearCompletedPlaylists removes completed playlists from the queue.
+func (a *App) ClearCompletedPlaylists() {
+	if a.dlManager != nil {
+		a.dlManager.ClearCompletedPlaylists()
+	}
+}
+
+// ClearPlaylistQueue clears all playlists from the queue.
+func (a *App) ClearPlaylistQueue() {
+	if a.dlManager != nil {
+		a.dlManager.ClearPlaylistQueue()
+	}
+}
+
+// GetPlaylistHistory returns persisted playlist download history.
+func (a *App) GetPlaylistHistory() []models.PlaylistHistoryItem {
+	if a.dlManager == nil {
+		return []models.PlaylistHistoryItem{}
+	}
+	return a.dlManager.GetPlaylistHistory()
+}
+
+// RemovePlaylistHistoryItem deletes one entry from playlist history.
+func (a *App) RemovePlaylistHistoryItem(id string) {
+	if a.dlManager != nil {
+		a.dlManager.RemovePlaylistHistoryItem(id)
+	}
+}
+
+// ClearPlaylistHistory deletes all playlist history entries.
+func (a *App) ClearPlaylistHistory() {
+	if a.dlManager != nil {
+		a.dlManager.ClearPlaylistHistory()
+	}
+}
+
+// RetryPlaylistHistoryFailed re-enqueues failed videos from a playlist history entry.
+func (a *App) RetryPlaylistHistoryFailed(histID string) (models.PlaylistQueue, error) {
+	if a.dlManager == nil {
+		return models.PlaylistQueue{}, nil
+	}
+	return a.dlManager.RetryPlaylistHistoryFailed(histID)
 }
 
 // StartDownload enqueues a new download job and begins processing it.
@@ -170,6 +368,98 @@ func (a *App) CancelDownload(id string) {
 	if a.dlManager != nil {
 		a.dlManager.Cancel(id)
 	}
+}
+
+// PauseDownload pauses an active or waiting download while preserving partial files.
+func (a *App) PauseDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Pause(id)
+	}
+}
+
+// ResumeDownload resumes a paused download.
+func (a *App) ResumeDownload(id string) {
+	if a.dlManager != nil {
+		a.dlManager.Resume(id)
+	}
+}
+
+// CheckToolUpdates checks whether a newer version of yt-dlp is available upstream.
+func (a *App) CheckToolUpdates() models.ToolUpdateInfo {
+	status := a.GetToolStatus()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tools.CheckYtDlpUpdate(ctx, status.YtDlp.Version)
+}
+
+// CheckClipboardURL inspects the system clipboard and returns a supported video URL if present.
+func (a *App) CheckClipboardURL() string {
+	if a.ctx == nil {
+		return ""
+	}
+	text, err := runtime.ClipboardGetText(a.ctx)
+	if err != nil {
+		return ""
+	}
+	return extractSupportedVideoURL(text)
+}
+
+func (a *App) watchClipboard() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	var lastSeen string
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-ticker.C:
+			if !a.GetConfig().CheckClipboard {
+				continue
+			}
+			detected := a.CheckClipboardURL()
+			if detected != "" && detected != lastSeen {
+				lastSeen = detected
+				a.emit("clipboard:url", detected)
+			}
+		}
+	}
+}
+
+var supportedVideoHosts = []string{
+	"youtube.com",
+	"youtu.be",
+	"music.youtube.com",
+	"vimeo.com",
+	"twitch.tv",
+	"tiktok.com",
+	"twitter.com",
+	"x.com",
+	"soundcloud.com",
+	"dailymotion.com",
+	"facebook.com",
+	"instagram.com",
+	"reddit.com",
+}
+
+func extractSupportedVideoURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \n\r\t") {
+		return ""
+	}
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	for _, allowed := range supportedVideoHosts {
+		if host == allowed || strings.HasSuffix(host, "."+allowed) {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // RetryDownload retries a failed download.
@@ -244,19 +534,22 @@ func (a *App) OpenFolder(path string) error {
 }
 
 // OpenFile opens a downloaded media file with the OS default application.
-func (a *App) OpenFile(filePath string) error {
+func (a *App) OpenFile(filePath, saveDir, title string) error {
 	if filePath == "" {
 		return nil
+	}
+	resolved := downloader.ResolveDownloadedFilePath(saveDir, filePath, title)
+	if st, err := os.Stat(resolved); err != nil || st.IsDir() {
+		return fmt.Errorf("file not found: %s", filePath)
 	}
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", filePath)
-		tools.ConfigureCmd(cmd)
+		cmd = exec.Command("cmd", "/c", "start", "", resolved)
 	case "darwin":
-		cmd = exec.Command("open", filePath)
+		cmd = exec.Command("open", resolved)
 	default:
-		cmd = exec.Command("xdg-open", filePath)
+		cmd = exec.Command("xdg-open", resolved)
 	}
 	return cmd.Start()
 }
