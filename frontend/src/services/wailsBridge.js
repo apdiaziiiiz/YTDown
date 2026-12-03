@@ -260,8 +260,8 @@ export async function openFolder(path) {
   if (hasWails()) return GoOpenFolder(path);
 }
 
-export async function openFile(path) {
-  if (hasWails()) return GoOpenFile(path);
+export async function openFile(filePath, saveDir, title) {
+  if (hasWails()) return GoOpenFile(filePath, saveDir, title);
 }
 
 export function onToolsUpdated(callback) {

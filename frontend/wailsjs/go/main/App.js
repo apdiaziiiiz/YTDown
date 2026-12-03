@@ -86,8 +86,8 @@ export function MovePlaylistQueueItem(arg1, arg2) {
   return window['go']['main']['App']['MovePlaylistQueueItem'](arg1, arg2);
 }
 
-export function OpenFile(arg1) {
-  return window['go']['main']['App']['OpenFile'](arg1);
+export function OpenFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['OpenFile'](arg1, arg2, arg3);
 }
 
 export function OpenFolder(arg1) {

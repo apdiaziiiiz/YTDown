@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -533,19 +534,22 @@ func (a *App) OpenFolder(path string) error {
 }
 
 // OpenFile opens a downloaded media file with the OS default application.
-func (a *App) OpenFile(filePath string) error {
+func (a *App) OpenFile(filePath, saveDir, title string) error {
 	if filePath == "" {
 		return nil
+	}
+	resolved := downloader.ResolveDownloadedFilePath(saveDir, filePath, title)
+	if st, err := os.Stat(resolved); err != nil || st.IsDir() {
+		return fmt.Errorf("file not found: %s", filePath)
 	}
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", filePath)
-		tools.ConfigureCmd(cmd)
+		cmd = exec.Command("explorer", resolved)
 	case "darwin":
-		cmd = exec.Command("open", filePath)
+		cmd = exec.Command("open", resolved)
 	default:
-		cmd = exec.Command("xdg-open", filePath)
+		cmd = exec.Command("xdg-open", resolved)
 	}
 	return cmd.Start()
 }

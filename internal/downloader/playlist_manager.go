@@ -812,6 +812,7 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 	}
 	args := buildYtDlpArgs(qItem, ffmpegInfo)
 	cmd := exec.CommandContext(dlCtx, ytDlpPath, args...)
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	tools.ConfigureCmd(cmd)
 	cmd.Cancel = func() error {
 		return tools.KillProcessTree(cmd)
@@ -929,6 +930,7 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	resolvedPath = ResolveDownloadedFilePath(item.SaveDir, resolvedPath, item.Title)
 
 	tracker.completeFinalize()
 	m.applyPlaylistItemStageSnapshot(plID, item.ID, tracker, true)

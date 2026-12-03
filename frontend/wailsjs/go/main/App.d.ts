@@ -44,7 +44,7 @@ export function GetToolStatus():Promise<models.ToolsStatus>;
 
 export function MovePlaylistQueueItem(arg1:string,arg2:string):Promise<void>;
 
-export function OpenFile(arg1:string):Promise<void>;
+export function OpenFile(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function OpenFolder(arg1:string):Promise<void>;
 

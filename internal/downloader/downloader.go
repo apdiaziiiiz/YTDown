@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"YoutubeDownloader/internal/config"
 	"YoutubeDownloader/internal/models"
@@ -633,6 +634,7 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 
 	args := buildYtDlpArgs(item, ffmpegInfo)
 	cmd := exec.CommandContext(dlCtx, ytDlpPath, args...)
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	tools.ConfigureCmd(cmd)
 	cmd.Cancel = func() error {
 		return tools.KillProcessTree(cmd)
@@ -747,17 +749,84 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 	pathMu.Unlock()
 	if resolvedPath != "" {
 		if st, err := os.Stat(resolvedPath); err != nil || st.Size() == 0 {
-			// Check if yt-dlp wrote a different extension after merge
-			if _, statErr := os.Stat(resolvedPath); statErr != nil {
-				// Non-fatal if file was moved/renamed by postprocessor, but if missing and no file exists, wait briefly
-				time.Sleep(100 * time.Millisecond)
-			}
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	resolvedPath = ResolveDownloadedFilePath(item.SaveDir, resolvedPath, item.Title)
 
 	tracker.completeFinalize()
 	m.applyStageSnapshot(item.ID, tracker, true)
 	m.completeItem(item.ID, resolvedPath)
+}
+
+// ResolveDownloadedFilePath verifies candidatePath exists on disk or searches saveDir
+// for a matching downloaded file (handling Unicode character substitutions on Windows).
+func ResolveDownloadedFilePath(saveDir, candidatePath, title string) string {
+	if candidatePath != "" {
+		if st, err := os.Stat(candidatePath); err == nil && !st.IsDir() {
+			return candidatePath
+		}
+		if saveDir == "" {
+			saveDir = filepath.Dir(candidatePath)
+		}
+	}
+	if saveDir == "" {
+		return candidatePath
+	}
+
+	normalize := func(s string) string {
+		var b strings.Builder
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				b.WriteRune(r)
+			}
+		}
+		return b.String()
+	}
+
+	expectedExt := ""
+	targetStem := normalize(title)
+	if candidatePath != "" {
+		base := filepath.Base(candidatePath)
+		expectedExt = strings.ToLower(filepath.Ext(base))
+		if stem := normalize(strings.TrimSuffix(base, filepath.Ext(base))); stem != "" {
+			targetStem = stem
+		}
+	}
+	if targetStem == "" {
+		return candidatePath
+	}
+
+	entries, err := os.ReadDir(saveDir)
+	if err != nil {
+		return candidatePath
+	}
+	var fallback string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".ytdl") || strings.Contains(lower, ".temp.") {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(name))
+		if expectedExt != "" && ext != expectedExt {
+			continue
+		}
+		stem := normalize(strings.TrimSuffix(name, filepath.Ext(name)))
+		if stem == targetStem {
+			return filepath.Join(saveDir, name)
+		}
+		if fallback == "" && (strings.Contains(stem, targetStem) || strings.Contains(targetStem, stem)) {
+			fallback = filepath.Join(saveDir, name)
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return candidatePath
 }
 
 func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {

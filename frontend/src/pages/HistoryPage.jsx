@@ -12,7 +12,7 @@ export default function HistoryPage({
   onClearPlaylistHistory,
   onRetryPlaylistHistoryFailed,
 }) {
-  const [tab, setTab] = useState('all'); // 'all' | 'playlists' | 'videos'
+  const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [expandedIds, setExpandedIds] = useState(() => new Set());
@@ -215,7 +215,7 @@ export default function HistoryPage({
                         className="btn btn-danger-outline btn-sm"
                         onClick={() => onRemovePlaylistHistoryItem?.(pl.id)}
                       >
-                        Remove
+                        Clear
                       </button>
                     </div>
                   </div>
@@ -287,31 +287,26 @@ export default function HistoryPage({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => onOpenFile(item.filePath)}
+                      onClick={() => onOpenFile(item.filePath, item.saveDir, item.title)}
                     >
                       Open File
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onOpenFolder(item.saveDir)}
-                  >
-                    Open Folder
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onRedownload(item)}
-                  >
-                    Download Again
-                  </button>
+                  {item.status === 'failed' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onRedownload(item)}
+                    >
+                      Download Again
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-danger-outline btn-sm"
                     onClick={() => onRemoveHistoryItem(item.id)}
                   >
-                    Remove
+                    Clear
                   </button>
                 </div>
               </div>
