@@ -41,7 +41,7 @@ func DefaultConfig() models.AppConfig {
 		YtDlpPath:              "",
 		FfmpegPath:             "",
 		CheckClipboard:         true,
-		HistoryRetention:       7,
+		HistoryRetention:       0,
 	}
 }
 

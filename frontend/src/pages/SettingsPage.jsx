@@ -233,12 +233,12 @@ export default function SettingsPage({
 
            <div className="settings-field">
             <label className="settings-label" htmlFor="cfg-history-retention">
-              History Retention
+              History Save Duration
             </label>
             <select
               id="cfg-history-retention"
               className="select-input"
-              value={form.historyRetention !== undefined && form.historyRetention !== '' ? form.historyRetention : '7'}
+              value={form.historyRetention !== undefined && form.historyRetention !== '' ? form.historyRetention : '0'}
               onChange={(e) => updateField('historyRetention', e.target.value)}
             >
               <option value="0">This session only</option>
