@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import QueueCard from '../components/QueueCard';
 import PlaylistQueueCard from '../components/PlaylistQueueCard';
 
@@ -7,6 +7,15 @@ const VIDEO_FORMATS = ['MP4', 'MKV', 'WEBM'];
 const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
 const ACTIVE_ITEM_STATUSES = new Set(['waiting', 'downloading', 'processing', 'paused']);
 const ACTIVE_PLAYLIST_STATUSES = new Set(['waiting', 'downloading', 'paused']);
+const EMPTY_VIDEO_INFO = {
+  title: '',
+  channel: '',
+  duration: '',
+  resolutions: [],
+  hasAudioStreams: true,
+  thumbnail: '',
+  analyzed: false,
+};
 
 function sanitizeFolderName(name) {
   return (name || 'Playlist')
@@ -42,24 +51,36 @@ export default function DownloadPage({
   onOpenFolder,
 }) {
   const [url, setUrl] = useState('');
+  const [analyzedUrl, setAnalyzedUrl] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [analysisError, setAnalysisError] = useState('');
+  const [showErrorDetails, setShowErrorDetails] = useState(false);
   const [infoMsg, setInfoMsg] = useState('');
 
   const [analysisType, setAnalysisType] = useState('video'); // 'video' | 'playlist'
-  const [videoInfo, setVideoInfo] = useState({
-    title: 'Paste a video or playlist URL above and click Analyze',
-    channel: 'Ready to inspect streams',
-    duration: '--:--',
-    resolutions: ['1080p', '720p', '480p', '360p'],
-    hasAudioStreams: true,
-    thumbnail: '',
-    analyzed: false,
-  });
+  const [videoInfo, setVideoInfo] = useState(EMPTY_VIDEO_INFO);
 
   const [playlistInfo, setPlaylistInfo] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [itemQualities, setItemQualities] = useState({});
+
+  const prevQueueStatusesRef = useRef({});
+  const prevPlaylistStatusesRef = useRef({});
+
+  const clearAnalyzedState = useCallback((clearUrl = false) => {
+    setAnalysisType('video');
+    setVideoInfo(EMPTY_VIDEO_INFO);
+    setPlaylistInfo(null);
+    setSelectedIds(new Set());
+    setItemQualities({});
+    setAnalyzedUrl('');
+    setAnalysisError('');
+    setShowErrorDetails(false);
+    if (clearUrl) {
+      setUrl('');
+    }
+  }, []);
 
   const [mode, setMode] = useState(config?.defaultMode || 'video');
   const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
@@ -79,6 +100,59 @@ export default function DownloadPage({
     }
   }, [config]);
 
+  useEffect(() => {
+    const nextStatuses = {};
+    let finishedAnalyzedVideo = false;
+
+    for (const item of queue) {
+      nextStatuses[item.id] = item.status;
+      const prevStatus = prevQueueStatusesRef.current[item.id];
+      if (
+        item.status === 'completed' &&
+        prevStatus !== 'completed' &&
+        analysisType === 'video' &&
+        videoInfo.analyzed &&
+        analyzedUrl &&
+        item.url === analyzedUrl
+      ) {
+        finishedAnalyzedVideo = true;
+      }
+    }
+
+    prevQueueStatusesRef.current = nextStatuses;
+    if (finishedAnalyzedVideo) {
+      clearAnalyzedState(true);
+    }
+  }, [queue, analysisType, videoInfo.analyzed, analyzedUrl, clearAnalyzedState]);
+
+  useEffect(() => {
+    const nextStatuses = {};
+    let finishedAnalyzedPlaylist = false;
+
+    for (const pl of playlistQueue) {
+      nextStatuses[pl.id] = pl.status;
+      const prevStatus = prevPlaylistStatusesRef.current[pl.id];
+      const isFinished = pl.status === 'completed' || pl.status === 'completed_with_errors';
+      const wasFinished = prevStatus === 'completed' || prevStatus === 'completed_with_errors';
+
+      if (
+        isFinished &&
+        !wasFinished &&
+        analysisType === 'playlist' &&
+        playlistInfo &&
+        ((analyzedUrl && pl.url === analyzedUrl) ||
+          (playlistInfo.id && pl.playlistId === playlistInfo.id))
+      ) {
+        finishedAnalyzedPlaylist = true;
+      }
+    }
+
+    prevPlaylistStatusesRef.current = nextStatuses;
+    if (finishedAnalyzedPlaylist) {
+      clearAnalyzedState(true);
+    }
+  }, [playlistQueue, analysisType, playlistInfo, analyzedUrl, clearAnalyzedState]);
+
   const handleModeChange = (nextMode) => {
     setMode(nextMode);
     if (nextMode === 'audio') {
@@ -95,6 +169,8 @@ export default function DownloadPage({
       return;
     }
     setErrorMsg('');
+    setAnalysisError('');
+    setShowErrorDetails(false);
     setInfoMsg('');
     setAnalyzing(true);
     try {
@@ -103,6 +179,7 @@ export default function DownloadPage({
         const pl = result.playlist;
         setAnalysisType('playlist');
         setPlaylistInfo(pl);
+        setAnalyzedUrl(trimmed);
         const availIds = new Set(
           (pl.entries || []).filter((e) => e.available).map((e) => e.index)
         );
@@ -112,6 +189,7 @@ export default function DownloadPage({
         const vid = result?.video || result;
         setAnalysisType('video');
         setPlaylistInfo(null);
+        setAnalyzedUrl(trimmed);
         setVideoInfo({
           ...vid,
           resolutions: vid.resolutions?.length ? vid.resolutions : ['Best available'],
@@ -119,7 +197,8 @@ export default function DownloadPage({
         });
       }
     } catch (err) {
-      setErrorMsg(String(err));
+      clearAnalyzedState(false);
+      setAnalysisError(String(err));
     } finally {
       setAnalyzing(false);
     }
@@ -270,13 +349,22 @@ export default function DownloadPage({
           type="text"
           className="text-input url-input"
           value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="Paste YouTube video or playlist URL..."
+          onChange={(e) => {
+            const nextUrl = e.target.value;
+            setUrl(nextUrl);
+            if (analyzedUrl && nextUrl.trim() !== analyzedUrl) {
+              clearAnalyzedState(false);
+            } else if (analysisError) {
+              setAnalysisError('');
+              setShowErrorDetails(false);
+            }
+          }}
+          placeholder="Paste a video link..."
           aria-label="Video or Playlist URL"
         />
         <button type="submit" className="btn btn-primary analyze-btn" disabled={analyzing}>
           {analyzing && <span className="spinner" />}
-          {analyzing ? 'Analyzing...' : 'Analyze'}
+          Analyze
         </button>
       </form>
 
@@ -309,34 +397,102 @@ export default function DownloadPage({
       {errorMsg && <div className="toast error">{errorMsg}</div>}
       {infoMsg && <div className="toast success">{infoMsg}</div>}
 
-      {/* Single Video Info Card */}
-      {analysisType === 'video' && (
+      {/* Video Info Card (Empty / Analyzing / Loaded / Error) */}
+      {(analyzing || analysisError || analysisType === 'video') && (
         <div className="card video-info-card">
-          <div className="video-thumb" aria-label="Video thumbnail preview">
-            {videoInfo.thumbnail ? (
-              <img src={videoInfo.thumbnail} alt={videoInfo.title} />
-            ) : (
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-                <circle cx="12" cy="12" r="10" />
-                <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
-              </svg>
-            )}
-          </div>
-          <div className="video-meta">
-            <h2 className="video-title">{videoInfo.title}</h2>
-            <p className="video-subtitle">
-              {videoInfo.channel} · {videoInfo.duration}
-            </p>
-            <p className="video-formats">
-              Detected: {videoInfo.resolutions.join(', ')}
-              {videoInfo.hasAudioStreams ? ' · audio streams available' : ''}
-            </p>
-          </div>
+          {analyzing ? (
+            <>
+              <div className="video-thumb skeleton-thumb" aria-label="Analyzing video" />
+              <div className="video-meta video-meta-centered">
+                <p className="analyzing-status-text">Reading video information...</p>
+                <div className="skeleton-line skeleton-line-lg" />
+                <div className="skeleton-line skeleton-line-sm" />
+              </div>
+            </>
+          ) : analysisError ? (
+            <>
+              <div className="video-thumb error-thumb" aria-label="Link analysis error">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                  <circle cx="12" cy="12" r="9" />
+                  <line x1="12" y1="8" x2="12" y2="12.5" strokeLinecap="round" />
+                  <circle cx="12" cy="16" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </div>
+              <div className="video-meta">
+                <h2 className="video-error-title">Could not read this link</h2>
+                <p className="video-error-desc">
+                  This site or link isn&apos;t supported. Check the URL and try again.
+                </p>
+                <button
+                  type="button"
+                  className="video-error-details-toggle"
+                  onClick={() => setShowErrorDetails((prev) => !prev)}
+                >
+                  {showErrorDetails ? 'Hide details' : 'Show details'}
+                </button>
+                {showErrorDetails && (
+                  <pre className="video-error-details">{analysisError}</pre>
+                )}
+              </div>
+            </>
+          ) : videoInfo.analyzed ? (
+            <>
+              <div className="video-thumb" aria-label="Video thumbnail preview">
+                {videoInfo.thumbnail ? (
+                  <img src={videoInfo.thumbnail} alt={videoInfo.title} />
+                ) : (
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                    <polygon points="8 5 19 12 8 19 8 5" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </div>
+              <div className="video-meta">
+                <h2 className="video-title">{videoInfo.title}</h2>
+                <p className="video-subtitle">
+                  {videoInfo.channel || 'Unknown channel'}
+                  {videoInfo.duration ? ` · ${videoInfo.duration}` : ''}
+                </p>
+                <div className="quality-pills-row" role="list" aria-label="Available qualities">
+                  {videoInfo.resolutions.map((res, idx) => {
+                    const isActive =
+                      mode === 'video' &&
+                      (quality === res || (quality === 'Best available' && idx === 0));
+                    return (
+                      <button
+                        key={res}
+                        type="button"
+                        className={`quality-pill${isActive ? ' active' : ''}`}
+                        onClick={() => {
+                          setMode('video');
+                          setQuality(res);
+                        }}
+                      >
+                        {res}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="video-formats-note">Only qualities found are listed.</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="video-thumb" aria-label="Video thumbnail placeholder">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
+                  <polygon points="8 5 19 12 8 19 8 5" strokeLinejoin="round" />
+                </svg>
+              </div>
+              <div className="video-meta video-meta-centered">
+                <h2 className="video-title">Paste a link to begin</h2>
+                <p className="video-subtitle">Supports YouTube and many other sites.</p>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {/* Playlist Header Card */}
-      {analysisType === 'playlist' && playlistInfo && (
+      {!analyzing && !analysisError && analysisType === 'playlist' && playlistInfo && (
         <div className="card video-info-card">
           <div className="video-thumb" aria-label="Playlist thumbnail preview">
             {playlistInfo.thumbnail ? (
@@ -495,7 +651,7 @@ export default function DownloadPage({
       </div>
 
       {/* Playlist Video Selection List */}
-      {analysisType === 'playlist' && playlistInfo && (
+      {!analyzing && !analysisError && analysisType === 'playlist' && playlistInfo && (
         <div className="card playlist-preview-card">
           <div className="playlist-preview-toolbar">
             <span style={{ fontWeight: 600, fontSize: 14 }}>
