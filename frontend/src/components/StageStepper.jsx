@@ -1,4 +1,6 @@
-export default function StageStepper({ stages = [], compact = false }) {
+import { memo } from 'react';
+
+function StageStepper({ stages = [], compact = false }) {
   const visibleStages = (stages || []).filter((s) => s.status !== 'skipped');
   if (visibleStages.length === 0) return null;
 
@@ -32,3 +34,5 @@ export default function StageStepper({ stages = [], compact = false }) {
     </div>
   );
 }
+
+export default memo(StageStepper);

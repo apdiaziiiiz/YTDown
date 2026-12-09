@@ -48,6 +48,8 @@ export default function ToolsPage({
     setRefreshing(true);
     try {
       await onRefreshTools();
+    } catch (err) {
+      setUpdateInfo({ name: 'Tools', error: err?.message || 'Failed to refresh tool status.' });
     } finally {
       setRefreshing(false);
     }
@@ -58,6 +60,8 @@ export default function ToolsPage({
     try {
       const info = await onCheckUpdates?.();
       setUpdateInfo(info);
+    } catch (err) {
+      setUpdateInfo({ name: 'yt-dlp', error: err?.message || 'Failed to check for updates.' });
     } finally {
       setCheckingUpdate(false);
     }

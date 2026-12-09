@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"YoutubeDownloader/internal/models"
@@ -16,12 +17,23 @@ import (
 
 const commandTimeout = 5 * time.Second
 
-// DetectAll checks availability and versions for both yt-dlp and FFmpeg.
+// DetectAll checks availability and versions for both yt-dlp and FFmpeg concurrently.
 func DetectAll(ctx context.Context, ytDlpCustomPath, ffmpegCustomPath string) models.ToolsStatus {
-	return models.ToolsStatus{
-		YtDlp:  DetectYtDlp(ctx, ytDlpCustomPath),
-		Ffmpeg: DetectFfmpeg(ctx, ffmpegCustomPath),
-	}
+	var (
+		wg     sync.WaitGroup
+		status models.ToolsStatus
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		status.YtDlp = DetectYtDlp(ctx, ytDlpCustomPath)
+	}()
+	go func() {
+		defer wg.Done()
+		status.Ffmpeg = DetectFfmpeg(ctx, ffmpegCustomPath)
+	}()
+	wg.Wait()
+	return status
 }
 
 // ResolveYtDlpPath resolves the yt-dlp executable path without spawning a version subprocess.

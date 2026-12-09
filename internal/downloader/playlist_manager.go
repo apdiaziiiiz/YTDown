@@ -97,7 +97,7 @@ func (m *Manager) EnqueuePlaylist(req models.PlaylistDownloadRequest) (models.Pl
 		}
 	}
 
-	queueID := fmt.Sprintf("pl-%d", time.Now().UnixNano())
+	queueID := nextID("pl")
 	items := make([]models.PlaylistQueueItem, 0, len(req.Entries))
 	for i, entry := range req.Entries {
 		idx := entry.Index
@@ -844,6 +844,7 @@ func (m *Manager) runPlaylistItemDownload(plID string, item models.PlaylistQueue
 
 	scanStream := func(r io.Reader) {
 		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		scanner.Split(scanLinesOrCR)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -942,6 +943,7 @@ func (m *Manager) applyPlaylistItemStageSnapshot(plID, itemID string, tracker *s
 	now := time.Now()
 	m.mu.Lock()
 	foundActive := false
+	statusChanged := false
 	for _, pl := range m.playlistQueue {
 		if pl.ID == plID {
 			for i := range pl.Items {
@@ -952,11 +954,12 @@ func (m *Manager) applyPlaylistItemStageSnapshot(plID, itemID string, tracker *s
 						return
 					}
 					foundActive = true
+					newStatus := "downloading"
 					if isProcessing {
-						it.Status = "processing"
-					} else {
-						it.Status = "downloading"
+						newStatus = "processing"
 					}
+					statusChanged = it.Status != newStatus
+					it.Status = newStatus
 					it.Progress = overall
 					it.Stages = stages
 					it.CurrentStage = currentStage
@@ -972,7 +975,7 @@ func (m *Manager) applyPlaylistItemStageSnapshot(plID, itemID string, tracker *s
 			break
 		}
 	}
-	shouldEmit := foundActive && (forceEmit || isProcessing || overall >= 99.9 || now.Sub(m.plLastEmit[plID]) >= 200*time.Millisecond)
+	shouldEmit := foundActive && (forceEmit || statusChanged || overall >= 99.9 || now.Sub(m.plLastEmit[plID]) >= 200*time.Millisecond)
 	var snapshot []models.PlaylistQueue
 	if shouldEmit {
 		m.plLastEmit[plID] = now
@@ -1272,7 +1275,7 @@ func (m *Manager) recordPlaylistHistoryLocked(pl *models.PlaylistQueue) {
 	copy(itemsCopy, pl.Items)
 
 	entry := models.PlaylistHistoryItem{
-		ID:               fmt.Sprintf("ph-%d", time.Now().UnixNano()),
+		ID:               nextID("ph"),
 		PlaylistID:       pl.PlaylistID,
 		Title:            pl.Title,
 		URL:              pl.URL,
@@ -1343,7 +1346,7 @@ func (m *Manager) cleanupPlaylistHistory() {
 	cutoff := time.Now().AddDate(0, 0, -retention)
 	filtered := m.playlistHistory[:0]
 	for _, h := range m.playlistHistory {
-		t, err := time.Parse("2006-01-02 15:04:05", h.CreatedAt)
+		t, err := parseCreatedAt(h.CreatedAt)
 		if err != nil {
 			filtered = append(filtered, h)
 			continue
@@ -1359,17 +1362,11 @@ func (m *Manager) cleanupPlaylistHistory() {
 }
 
 func (m *Manager) savePlaylistQueueLocked() {
-	_ = os.MkdirAll(filepath.Dir(m.playlistQueuePath), 0o755)
-	if data, err := json.MarshalIndent(m.playlistQueue, "", "  "); err == nil {
-		_ = os.WriteFile(m.playlistQueuePath, data, 0o644)
-	}
+	writeJSONAtomic(m.playlistQueuePath, m.playlistQueue)
 }
 
 func (m *Manager) savePlaylistHistoryLocked() {
-	_ = os.MkdirAll(filepath.Dir(m.playlistHistoryPath), 0o755)
-	if data, err := json.MarshalIndent(m.playlistHistory, "", "  "); err == nil {
-		_ = os.WriteFile(m.playlistHistoryPath, data, 0o644)
-	}
+	writeJSONAtomic(m.playlistHistoryPath, m.playlistHistory)
 }
 
 func (m *Manager) snapshotPlaylistQueueLocked() []models.PlaylistQueue {

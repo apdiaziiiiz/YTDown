@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -25,6 +26,7 @@ import (
 )
 
 var (
+	idSeq      atomic.Uint64
 	progressRe = regexp.MustCompile(`\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~\s*|\s+of\s+)?(?:[^\s]+)?(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?`)
 	destRe     = regexp.MustCompile(`\[download\] Destination:\s+(.+)$`)
 	mergerRe   = regexp.MustCompile(`\[Merger\] Merging formats into "(.+)"`)
@@ -259,7 +261,7 @@ func (m *Manager) Enqueue(req models.DownloadRequest) (models.QueueItem, error) 
 	}
 
 	item := &models.QueueItem{
-		ID:            fmt.Sprintf("q-%d", time.Now().UnixNano()),
+		ID:            nextID("q"),
 		Title:         title,
 		URL:           urlStr,
 		Mode:          mode,
@@ -366,7 +368,7 @@ func (m *Manager) StopActiveAndSaveFailed(reason string) {
 			item.Error = reason
 
 			m.appendHistoryLocked(models.HistoryItem{
-				ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+				ID:        nextID("h"),
 				Title:     item.Title,
 				URL:       item.URL,
 				Mode:      item.Mode,
@@ -416,7 +418,23 @@ func (m *Manager) Shutdown() {
 		cancel()
 		delete(m.cancels, id)
 	}
+	doneList := make([]chan struct{}, 0, len(m.doneChans))
+	for _, ch := range m.doneChans {
+		if ch != nil {
+			doneList = append(doneList, ch)
+		}
+	}
 	m.mu.Unlock()
+
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for _, ch := range doneList {
+		select {
+		case <-ch:
+		case <-deadline.C:
+			return
+		}
+	}
 }
 
 // Pause stops an active download while preserving partial files so it can be resumed.
@@ -591,7 +609,8 @@ func (m *Manager) dispatch() {
 	if len(toStart) > 0 {
 		m.emitQueue(snapshot)
 		for _, item := range toStart {
-			go m.runDownload(item)
+			itemCopy := *item
+			go m.runDownload(&itemCopy)
 		}
 	}
 }
@@ -666,6 +685,7 @@ func (m *Manager) runDownload(item *models.QueueItem) {
 
 	scanStream := func(r io.Reader) {
 		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		scanner.Split(scanLinesOrCR)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -837,6 +857,7 @@ func buildYtDlpArgs(item *models.QueueItem, ffmpeg models.ToolInfo) []string {
 	args := []string{
 		"--continue",
 		"--newline",
+		"--progress-delta", "0.2",
 		"--no-playlist",
 		"--no-warnings",
 		"--no-config",
@@ -939,6 +960,7 @@ func (m *Manager) applyStageSnapshot(id string, tracker *stageTracker, forceEmit
 	now := time.Now()
 	m.mu.Lock()
 	foundActive := false
+	statusChanged := false
 	for _, item := range m.queue {
 		if item.ID == id {
 			if item.Status != "downloading" && item.Status != "processing" {
@@ -946,11 +968,12 @@ func (m *Manager) applyStageSnapshot(id string, tracker *stageTracker, forceEmit
 				return
 			}
 			foundActive = true
+			newStatus := "downloading"
 			if isProcessing {
-				item.Status = "processing"
-			} else {
-				item.Status = "downloading"
+				newStatus = "processing"
 			}
+			statusChanged = item.Status != newStatus
+			item.Status = newStatus
 			item.Progress = overall
 			item.Stages = stages
 			item.CurrentStage = currentStage
@@ -960,7 +983,7 @@ func (m *Manager) applyStageSnapshot(id string, tracker *stageTracker, forceEmit
 			break
 		}
 	}
-	shouldEmit := foundActive && (forceEmit || isProcessing || overall >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond)
+	shouldEmit := foundActive && (forceEmit || statusChanged || overall >= 99.9 || now.Sub(m.lastEmit[id]) >= 150*time.Millisecond)
 	var snapshot []models.QueueItem
 	if shouldEmit {
 		m.lastEmit[id] = now
@@ -995,7 +1018,7 @@ func (m *Manager) failItemWithStage(id, errMsg, failedStage string, tracker *sta
 	}
 	if failedItem != nil {
 		m.appendHistoryLocked(models.HistoryItem{
-			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+			ID:        nextID("h"),
 			Title:     failedItem.Title,
 			URL:       failedItem.URL,
 			Mode:      failedItem.Mode,
@@ -1034,7 +1057,7 @@ func (m *Manager) failItem(id, errMsg string) {
 	}
 	if failedItem != nil {
 		m.appendHistoryLocked(models.HistoryItem{
-			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+			ID:        nextID("h"),
 			Title:     failedItem.Title,
 			URL:       failedItem.URL,
 			Mode:      failedItem.Mode,
@@ -1079,7 +1102,7 @@ func (m *Manager) completeItem(id, finalPath string) {
 	}
 	if completedItem != nil {
 		m.appendHistoryLocked(models.HistoryItem{
-			ID:        fmt.Sprintf("h-%d", time.Now().UnixNano()),
+			ID:        nextID("h"),
 			Title:     completedItem.Title,
 			URL:       completedItem.URL,
 			Mode:      completedItem.Mode,
@@ -1137,8 +1160,7 @@ func (m *Manager) cleanupHistory() {
 	cutoff := time.Now().AddDate(0, 0, -retention)
 	filtered := m.history[:0]
 	for _, h := range m.history {
-		// Parse CreatedAt (format: "2006-01-02 15:04:05")
-		t, err := time.Parse("2006-01-02 15:04:05", h.CreatedAt)
+		t, err := parseCreatedAt(h.CreatedAt)
 		if err != nil {
 			// If we can't parse, keep the item
 			filtered = append(filtered, h)
@@ -1154,11 +1176,36 @@ func (m *Manager) cleanupHistory() {
 	}
 }
 
-func (m *Manager) saveHistoryLocked() {
-	_ = os.MkdirAll(filepath.Dir(m.historyPath), 0o755)
-	if data, err := json.MarshalIndent(m.history, "", "  "); err == nil {
-		_ = os.WriteFile(m.historyPath, data, 0o644)
+func nextID(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), idSeq.Add(1))
+}
+
+func parseCreatedAt(raw string) (time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, trimmed, time.Local); err == nil {
+			return t, nil
+		}
 	}
+	return time.Time{}, fmt.Errorf("unrecognized timestamp: %s", raw)
+}
+
+func writeJSONAtomic(path string, v any) {
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	_ = os.Rename(tmpPath, path)
+}
+
+func (m *Manager) saveHistoryLocked() {
+	writeJSONAtomic(m.historyPath, m.history)
 }
 
 func (m *Manager) snapshotQueueLocked() []models.QueueItem {

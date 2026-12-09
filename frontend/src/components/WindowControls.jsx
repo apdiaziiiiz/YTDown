@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   windowMinimise,
   windowToggleMaximise,
@@ -8,21 +8,56 @@ import {
 
 export default function WindowControls({ onClose }) {
   const [maximized, setMaximized] = useState(false);
-
-  const syncMaximized = async () => {
-    const state = await windowIsMaximised();
-    setMaximized(Boolean(state));
-  };
+  const mountedRef = useRef(true);
+  const timerRef = useRef(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+
+    const syncMaximized = async () => {
+      try {
+        const state = await windowIsMaximised();
+        if (mountedRef.current) {
+          setMaximized(Boolean(state));
+        }
+      } catch {
+        // Ignore window state query errors during teardown
+      }
+    };
+
+    const handleResize = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      timerRef.current = setTimeout(syncMaximized, 80);
+    };
+
     syncMaximized();
-    window.addEventListener('resize', syncMaximized);
-    return () => window.removeEventListener('resize', syncMaximized);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
-  const handleToggleMaximise = async () => {
+  const handleToggleMaximise = () => {
     windowToggleMaximise();
-    setTimeout(syncMaximized, 60);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(async () => {
+      try {
+        const state = await windowIsMaximised();
+        if (mountedRef.current) {
+          setMaximized(Boolean(state));
+        }
+      } catch {
+        // Ignore
+      }
+    }, 60);
   };
 
   return (

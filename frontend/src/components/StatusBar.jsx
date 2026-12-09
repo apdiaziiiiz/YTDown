@@ -1,10 +1,20 @@
-export default function StatusBar({ tools, queue }) {
+import { memo } from 'react';
+
+function StatusBar({ tools, queue, playlistQueue = [] }) {
   const ytDlp = tools?.ytDlp;
   const ffmpeg = tools?.ffmpeg;
 
-  const activeCount = queue.filter((q) => q.status === 'downloading').length;
-  const processingCount = queue.filter((q) => q.status === 'processing').length;
-  const failedCount = queue.filter((q) => q.status === 'failed').length;
+  let activeCount = queue.filter((q) => q.status === 'downloading').length;
+  let processingCount = queue.filter((q) => q.status === 'processing').length;
+  let failedCount = queue.filter((q) => q.status === 'failed').length;
+
+  playlistQueue.forEach((pl) => {
+    (pl.items || []).forEach((it) => {
+      if (it.status === 'downloading') activeCount += 1;
+      else if (it.status === 'processing') processingCount += 1;
+      else if (it.status === 'failed') failedCount += 1;
+    });
+  });
 
   return (
     <footer className="status-bar">
@@ -28,3 +38,5 @@ export default function StatusBar({ tools, queue }) {
     </footer>
   );
 }
+
+export default memo(StatusBar);

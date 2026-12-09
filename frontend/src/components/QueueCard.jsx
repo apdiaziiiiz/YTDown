@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import StageStepper from './StageStepper';
 
-export default function QueueCard({
+function QueueCard({
   item,
   onPause,
   onResume,
@@ -168,3 +169,5 @@ export default function QueueCard({
     </div>
   );
 }
+
+export default memo(QueueCard);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 export default function HistoryPage({
   history,
@@ -20,30 +20,38 @@ export default function HistoryPage({
 
   const q = search.trim().toLowerCase();
 
-  const filteredVideos = history.filter((item) => {
-    const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
-    const matchesSearch =
-      !q ||
-      item.title.toLowerCase().includes(q) ||
-      item.format.toLowerCase().includes(q) ||
-      item.saveDir.toLowerCase().includes(q);
-    return matchesStatus && matchesSearch;
-  });
+  const filteredVideos = useMemo(
+    () =>
+      history.filter((item) => {
+        const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
+        const matchesSearch =
+          !q ||
+          (item.title || '').toLowerCase().includes(q) ||
+          (item.format || '').toLowerCase().includes(q) ||
+          (item.saveDir || '').toLowerCase().includes(q);
+        return matchesStatus && matchesSearch;
+      }),
+    [history, statusFilter, q]
+  );
 
-  const filteredPlaylists = playlistHistory.filter((pl) => {
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'completed' &&
-        (pl.status === 'completed' || pl.status === 'completed_with_errors')) ||
-      (statusFilter === 'failed' &&
-        (pl.status === 'failed' || pl.status === 'completed_with_errors'));
-    const matchesSearch =
-      !q ||
-      pl.title.toLowerCase().includes(q) ||
-      (pl.format || '').toLowerCase().includes(q) ||
-      (pl.saveDir || '').toLowerCase().includes(q);
-    return matchesStatus && matchesSearch;
-  });
+  const filteredPlaylists = useMemo(
+    () =>
+      playlistHistory.filter((pl) => {
+        const matchesStatus =
+          statusFilter === 'all' ||
+          (statusFilter === 'completed' &&
+            (pl.status === 'completed' || pl.status === 'completed_with_errors')) ||
+          (statusFilter === 'failed' &&
+            (pl.status === 'failed' || pl.status === 'completed_with_errors'));
+        const matchesSearch =
+          !q ||
+          (pl.title || '').toLowerCase().includes(q) ||
+          (pl.format || '').toLowerCase().includes(q) ||
+          (pl.saveDir || '').toLowerCase().includes(q);
+        return matchesStatus && matchesSearch;
+      }),
+    [playlistHistory, statusFilter, q]
+  );
 
   const toggleExpand = (id) => {
     setExpandedIds((prev) => {

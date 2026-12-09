@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QueueCard from '../components/QueueCard';
 import PlaylistQueueCard from '../components/PlaylistQueueCard';
 
@@ -18,7 +18,7 @@ const EMPTY_VIDEO_INFO = {
 };
 
 function sanitizeFolderName(name) {
-  return (name || 'Playlist')
+return (name || 'Playlist')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
     .replace(/[. ]+$/, '')
     .trim() || 'Playlist';
@@ -67,6 +67,9 @@ export default function DownloadPage({
 
   const prevQueueStatusesRef = useRef({});
   const prevPlaylistStatusesRef = useRef({});
+  const analyzeRequestIdRef = useRef(0);
+  const configInitializedRef = useRef(false);
+  const lastDefaultDirRef = useRef('');
 
   const clearAnalyzedState = useCallback((clearUrl = false) => {
     setAnalysisType('video');
@@ -88,15 +91,25 @@ export default function DownloadPage({
   const [saveDir, setSaveDir] = useState(config?.downloadDir || '');
 
   useEffect(() => {
-    if (config) {
-      setMode(config.defaultMode || 'video');
+    if (!config) return;
+    if (!configInitializedRef.current) {
+      configInitializedRef.current = true;
+      const nextMode = config.defaultMode || 'video';
+      setMode(nextMode);
       setQuality(config.defaultQuality || 'Best available');
       setFormat(
-        (config.defaultMode || 'video') === 'audio'
+        nextMode === 'audio'
           ? config.defaultAudioFormat || 'MP3'
           : config.defaultVideoFormat || 'MP4'
       );
       setSaveDir(config.downloadDir || '');
+      lastDefaultDirRef.current = config.downloadDir || '';
+      return;
+    }
+    const nextDir = config.downloadDir || '';
+    if (nextDir !== lastDefaultDirRef.current) {
+      setSaveDir((prev) => (!prev || prev === lastDefaultDirRef.current ? nextDir : prev));
+      lastDefaultDirRef.current = nextDir;
     }
   }, [config]);
 
@@ -168,6 +181,7 @@ export default function DownloadPage({
       setErrorMsg('Please paste a video or playlist URL first.');
       return;
     }
+    const reqId = ++analyzeRequestIdRef.current;
     setErrorMsg('');
     setAnalysisError('');
     setShowErrorDetails(false);
@@ -175,6 +189,7 @@ export default function DownloadPage({
     setAnalyzing(true);
     try {
       const result = await onAnalyzeUrl(trimmed);
+      if (reqId !== analyzeRequestIdRef.current) return;
       if (result?.type === 'playlist' && result.playlist) {
         const pl = result.playlist;
         setAnalysisType('playlist');
@@ -187,20 +202,25 @@ export default function DownloadPage({
         setItemQualities({});
       } else {
         const vid = result?.video || result;
+        const nextResolutions = vid.resolutions?.length ? vid.resolutions : ['Best available'];
         setAnalysisType('video');
         setPlaylistInfo(null);
         setAnalyzedUrl(trimmed);
         setVideoInfo({
           ...vid,
-          resolutions: vid.resolutions?.length ? vid.resolutions : ['Best available'],
+          resolutions: nextResolutions,
           analyzed: true,
         });
+        setQuality((prev) => (nextResolutions.includes(prev) ? prev : nextResolutions[0]));
       }
     } catch (err) {
+      if (reqId !== analyzeRequestIdRef.current) return;
       clearAnalyzedState(false);
       setAnalysisError(String(err));
     } finally {
-      setAnalyzing(false);
+      if (reqId === analyzeRequestIdRef.current) {
+        setAnalyzing(false);
+      }
     }
   };
 
@@ -341,6 +361,15 @@ export default function DownloadPage({
     ? `${saveDir || config?.downloadDir || ''}${saveDir?.endsWith('\\') || saveDir?.endsWith('/') ? '' : '\\'}${sanitizeFolderName(playlistInfo.title)}`
     : '';
 
+  const activePlaylists = useMemo(
+    () => playlistQueue.filter((pl) => ACTIVE_PLAYLIST_STATUSES.has(pl.status)),
+    [playlistQueue]
+  );
+  const activeQueue = useMemo(
+    () => queue.filter((item) => ACTIVE_ITEM_STATUSES.has(item.status)),
+    [queue]
+  );
+
   return (
     <div className="page-container">
       {/* URL Input Row */}
@@ -457,7 +486,7 @@ export default function DownloadPage({
                     const isActive =
                       mode === 'video' &&
                       (quality === res || (quality === 'Best available' && idx === 0));
-                    return (
+                  return (
                       <button
                         key={res}
                         type="button"
@@ -666,7 +695,7 @@ export default function DownloadPage({
               const checked = selectedIds.has(entry.index);
               const perVideoQuality =
                 itemQualities[entry.index] || (mode === 'audio' ? 'Audio' : quality);
-              return (
+            return (
                 <div
                   key={`${entry.index}-${entry.id || entry.title}`}
                   className={`playlist-entry-row${!entry.available ? ' unavailable' : ''}`}
@@ -681,7 +710,7 @@ export default function DownloadPage({
                   <span className="playlist-entry-index">#{entry.index}</span>
                   <div className="playlist-entry-thumb">
                     {entry.thumbnail ? (
-                      <img src={entry.thumbnail} alt={entry.title} />
+                      <img src={entry.thumbnail} alt={entry.title} loading="lazy" />
                     ) : (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
                         <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none" />
@@ -743,61 +772,53 @@ export default function DownloadPage({
       )}
 
       {/* Active Playlist Downloads (if any) */}
-      {(() => {
-        const activePlaylists = playlistQueue.filter((pl) => ACTIVE_PLAYLIST_STATUSES.has(pl.status));
-        if (activePlaylists.length === 0) return null;
-        return (
-          <div>
-            <h3 className="section-title">Active Playlists ({activePlaylists.length})</h3>
-            <div className="queue-list" style={{ marginTop: 10 }}>
-              {activePlaylists.map((pl, idx) => (
-                <PlaylistQueueCard
-                  key={pl.id}
-                  playlist={pl}
-                  isFirst={idx === 0}
-                  isLast={idx === activePlaylists.length - 1}
-                  onMoveUp={(id) => onMovePlaylistQueueItem?.(id, 'up')}
-                  onMoveDown={(id) => onMovePlaylistQueueItem?.(id, 'down')}
-                  onPausePlaylist={onPausePlaylist}
-                  onResumePlaylist={onResumePlaylist}
-                  onCancelPlaylist={onCancelPlaylist}
-                  onRetryPlaylistFailed={onRetryPlaylistFailed}
-                  onPauseItem={onPausePlaylistItem}
-                  onResumeItem={onResumePlaylistItem}
-                  onCancelItem={onCancelPlaylistItem}
-                  onRetryItem={onRetryPlaylistItem}
-                  onOpenFolder={onOpenFolder}
-                />
-              ))}
-            </div>
+      {activePlaylists.length > 0 && (
+        <div>
+          <h3 className="section-title">Active Playlists ({activePlaylists.length})</h3>
+          <div className="queue-list" style={{ marginTop: 10 }}>
+            {activePlaylists.map((pl, idx) => (
+              <PlaylistQueueCard
+                key={pl.id}
+                playlist={pl}
+                isFirst={idx === 0}
+                isLast={idx === activePlaylists.length - 1}
+                onMoveUp={(id) => onMovePlaylistQueueItem?.(id, 'up')}
+                onMoveDown={(id) => onMovePlaylistQueueItem?.(id, 'down')}
+                onPausePlaylist={onPausePlaylist}
+                onResumePlaylist={onResumePlaylist}
+                onCancelPlaylist={onCancelPlaylist}
+                onRetryPlaylistFailed={onRetryPlaylistFailed}
+                onPauseItem={onPausePlaylistItem}
+                onResumeItem={onResumePlaylistItem}
+                onCancelItem={onCancelPlaylistItem}
+                onRetryItem={onRetryPlaylistItem}
+                onOpenFolder={onOpenFolder}
+              />
+            ))}
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {/* Active Individual Downloads (if any) */}
-      {(() => {
-        const activeQueue = queue.filter((item) => ACTIVE_ITEM_STATUSES.has(item.status));
-        if (activeQueue.length === 0) return null;
-        return (
-          <div>
-            <h3 className="section-title">Active Downloads ({activeQueue.length})</h3>
-            <div className="queue-list" style={{ marginTop: 10 }}>
-              {activeQueue.map((item) => (
-                <QueueCard
-                  key={item.id}
-                  item={item}
-                  onPause={onPauseQueueItem}
-                  onResume={onResumeQueueItem}
-                  onCancel={onCancelQueueItem}
-                  onRetry={onRetryQueueItem}
-                  onRemove={onRemoveQueueItem}
-                  onOpenFolder={onOpenFolder}
-                />
-              ))}
-            </div>
+      {activeQueue.length > 0 && (
+        <div>
+          <h3 className="section-title">Active Downloads ({activeQueue.length})</h3>
+          <div className="queue-list" style={{ marginTop: 10 }}>
+            {activeQueue.map((item) => (
+              <QueueCard
+                key={item.id}
+                item={item}
+                onPause={onPauseQueueItem}
+                onResume={onResumeQueueItem}
+                onCancel={onCancelQueueItem}
+                onRetry={onRetryQueueItem}
+                onRemove={onRemoveQueueItem}
+                onOpenFolder={onOpenFolder}
+              />
+            ))}
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 }

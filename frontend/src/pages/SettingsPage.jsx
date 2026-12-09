@@ -33,8 +33,8 @@ export default function SettingsPage({
     try {
       await onSaveConfig({
         ...form,
-        maxConcurrentDownloads: Number(form.maxConcurrentDownloads) || 2,
-        historyRetention: form.historyRetention !== undefined && form.historyRetention !== '' ? Number(form.historyRetention) : 7,
+        maxConcurrentDownloads: Math.min(5, Math.max(1, Number(form.maxConcurrentDownloads) || 2)),
+        historyRetention: form.historyRetention !== undefined && form.historyRetention !== '' ? Number(form.historyRetention) : 0,
       });
       setNotice({ type: 'success', text: 'Settings saved and tool paths verified.' });
     } catch (err) {

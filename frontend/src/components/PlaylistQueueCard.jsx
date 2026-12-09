@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import StageStepper from './StageStepper';
 
 const STATUS_BADGE = {
@@ -11,7 +11,7 @@ const STATUS_BADGE = {
   cancelled: { label: 'Cancelled', cls: 'badge-neutral' },
 };
 
-export default function PlaylistQueueCard({
+function PlaylistQueueCard({
   playlist,
   isFirst,
   isLast,
@@ -29,6 +29,14 @@ export default function PlaylistQueueCard({
 }) {
   const isActive = playlist.status === 'downloading' || playlist.status === 'paused';
   const [expanded, setExpanded] = useState(isActive);
+  const prevActiveRef = useRef(isActive);
+
+  useEffect(() => {
+    if (isActive && !prevActiveRef.current) {
+      setExpanded(true);
+    }
+    prevActiveRef.current = isActive;
+  }, [isActive]);
 
   const badge = STATUS_BADGE[playlist.status] || {
     label: playlist.status,
@@ -328,3 +336,5 @@ export default function PlaylistQueueCard({
     </div>
   );
 }
+
+export default memo(PlaylistQueueCard);

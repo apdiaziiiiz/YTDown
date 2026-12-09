@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import Sidebar from './components/Sidebar';
 import StatusBar from './components/StatusBar';
@@ -72,49 +72,36 @@ export default function App() {
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [closingApp, setClosingApp] = useState(false);
   const prevStatusesRef = useRef({});
+  const notifTimersRef = useRef(new Set());
 
-  const pushNotification = (type, title, message) => {
+  const pushNotification = useCallback((type, title, message) => {
     const id = `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setNotifications((prev) => [...prev.slice(-2), { id, type, title, message }]);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      notifTimersRef.current.delete(timer);
       setNotifications((prev) => prev.filter((n) => n.id !== id));
     }, 5000);
-  };
+    notifTimersRef.current.add(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
+    let toolsEventSeen = false;
+    let queueEventSeen = false;
+    let historyEventSeen = false;
+    let plQueueEventSeen = false;
+    let plHistoryEventSeen = false;
 
-    async function init() {
-      const [cfg, cfgPath, toolStatus, initialQueue, initialPlQueue, initialHistory, initialPlHistory, initialClip] =
-        await Promise.all([
-          getConfig(),
-          getConfigPath(),
-          getToolStatus(),
-          getQueue(),
-          getPlaylistQueue(),
-          getHistory(),
-          getPlaylistHistory(),
-          checkClipboardURL(),
-        ]);
-      if (!active) return;
-      setConfig(cfg);
-      setConfigPath(cfgPath);
-      setTools(toolStatus);
-      setQueue(initialQueue || []);
-      setPlaylistQueue(initialPlQueue || []);
-      setHistory(initialHistory || []);
-      setPlaylistHistory(initialPlHistory || []);
-      if (cfg?.checkClipboard && initialClip) {
-        setClipboardUrl(initialClip);
-      }
-    }
-
-    init();
     const unsubTools = onToolsUpdated((updated) => {
-      if (active && updated) setTools(updated);
+      if (active && updated) {
+        toolsEventSeen = true;
+        setTools(updated);
+      }
     });
     const unsubQueue = onQueueUpdated((updated) => {
       if (active && Array.isArray(updated)) {
+        queueEventSeen = true;
+        const nextStatuses = {};
         updated.forEach((item) => {
           const prevStatus = prevStatusesRef.current[item.id];
           if (prevStatus && prevStatus !== item.status) {
@@ -124,26 +111,79 @@ export default function App() {
               pushNotification('error', 'Download failed', `${item.title}: ${item.error || 'Error'}`);
             }
           }
-          prevStatusesRef.current[item.id] = item.status;
+          nextStatuses[item.id] = item.status;
         });
+        prevStatusesRef.current = nextStatuses;
         setQueue(updated);
       }
     });
     const unsubHistory = onHistoryUpdated((updated) => {
-      if (active && Array.isArray(updated)) setHistory(updated);
+      if (active && Array.isArray(updated)) {
+        historyEventSeen = true;
+        setHistory(updated);
+      }
     });
     const unsubPlQueue = onPlaylistQueueUpdated((updated) => {
-      if (active && Array.isArray(updated)) setPlaylistQueue(updated);
+      if (active && Array.isArray(updated)) {
+        plQueueEventSeen = true;
+        setPlaylistQueue(updated);
+      }
     });
     const unsubPlHistory = onPlaylistHistoryUpdated((updated) => {
-      if (active && Array.isArray(updated)) setPlaylistHistory(updated);
+      if (active && Array.isArray(updated)) {
+        plHistoryEventSeen = true;
+        setPlaylistHistory(updated);
+      }
     });
     const unsubClip = onClipboardUrl((detectedUrl) => {
       if (active && detectedUrl) setClipboardUrl(detectedUrl);
     });
 
+    async function init() {
+      try {
+        const [cfg, cfgPath, toolStatus, initialQueue, initialPlQueue, initialHistory, initialPlHistory, initialClip] =
+          await Promise.all([
+            getConfig(),
+            getConfigPath(),
+            getToolStatus(),
+            getQueue(),
+            getPlaylistQueue(),
+            getHistory(),
+            getPlaylistHistory(),
+            checkClipboardURL(),
+          ]);
+        if (!active) return;
+        setConfig(cfg);
+        setConfigPath(cfgPath);
+        if (!toolsEventSeen && toolStatus) setTools(toolStatus);
+        if (!queueEventSeen) {
+          const qList = initialQueue || [];
+          const seeded = {};
+          qList.forEach((item) => {
+            seeded[item.id] = item.status;
+          });
+          prevStatusesRef.current = seeded;
+          setQueue(qList);
+        }
+        if (!plQueueEventSeen) setPlaylistQueue(initialPlQueue || []);
+        if (!historyEventSeen) setHistory(initialHistory || []);
+        if (!plHistoryEventSeen) setPlaylistHistory(initialPlHistory || []);
+        if (cfg?.checkClipboard && initialClip) {
+          setClipboardUrl(initialClip);
+        }
+      } catch (err) {
+        if (active) {
+          pushNotification('error', 'Initialization error', err?.message || 'Failed to load initial state');
+        }
+      }
+    }
+
+    init();
+
     return () => {
       active = false;
+      notifTimersRef.current.forEach((t) => clearTimeout(t));
+      notifTimersRef.current.clear();
       if (typeof unsubTools === 'function') unsubTools();
       if (typeof unsubQueue === 'function') unsubQueue();
       if (typeof unsubHistory === 'function') unsubHistory();
@@ -151,7 +191,7 @@ export default function App() {
       if (typeof unsubPlHistory === 'function') unsubPlHistory();
       if (typeof unsubClip === 'function') unsubClip();
     };
-  }, []);
+  }, [pushNotification]);
 
   useEffect(() => {
     const theme = config?.theme || 'light';
@@ -189,20 +229,28 @@ export default function App() {
   };
 
   const handleRetryPlaylistHistoryFailed = async (histId) => {
-    await retryPlaylistHistoryFailed(histId);
-    setActivePage('download');
+    try {
+      await retryPlaylistHistoryFailed(histId);
+      setActivePage('download');
+    } catch (err) {
+      pushNotification('error', 'Retry failed', err?.message || 'Could not retry failed playlist items');
+    }
   };
 
   const handleRedownload = async (histItem) => {
-    await startDownload({
-      title: histItem.title,
-      url: histItem.url,
-      mode: histItem.mode || (histItem.quality === 'Audio' ? 'audio' : 'video'),
-      quality: histItem.quality,
-      format: histItem.format,
-      saveDir: histItem.saveDir,
-    });
-    setActivePage('download');
+    try {
+      await startDownload({
+        title: histItem.title,
+        url: histItem.url,
+        mode: histItem.mode || (histItem.quality === 'Audio' ? 'audio' : 'video'),
+        quality: histItem.quality,
+        format: histItem.format,
+        saveDir: histItem.saveDir,
+      });
+      setActivePage('download');
+    } catch (err) {
+      pushNotification('error', 'Re-download failed', err?.message || 'Could not start download');
+    }
   };
 
   const activeDownloadCount =
@@ -219,7 +267,12 @@ export default function App() {
 
   const handleConfirmClose = async () => {
     setClosingApp(true);
-    await confirmCloseAndQuit();
+    try {
+      await confirmCloseAndQuit();
+    } catch (err) {
+      setClosingApp(false);
+      pushNotification('error', 'Close failed', err?.message || 'Could not close application');
+    }
   };
 
   return (
@@ -362,7 +415,7 @@ export default function App() {
         </div>
       )}
 
-      <StatusBar tools={tools} queue={queue} />
+      <StatusBar tools={tools} queue={queue} playlistQueue={playlistQueue} />
     </div>
   );
 }

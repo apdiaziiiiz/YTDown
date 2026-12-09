@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"YoutubeDownloader/internal/config"
@@ -25,7 +26,7 @@ type App struct {
 	cfgManager       *config.Manager
 	dlManager        *downloader.Manager
 	emitFn           func(event string, data ...interface{})
-	closingConfirmed bool
+	closingConfirmed atomic.Bool
 
 	toolsMu    sync.RWMutex
 	toolStatus models.ToolsStatus
@@ -75,7 +76,14 @@ func (a *App) startup(ctx context.Context) {
 	)
 	a.dlManager.SetContext(ctx)
 
-	a.RefreshToolStatus()
+	a.toolsMu.Lock()
+	a.toolStatus = models.ToolsStatus{
+		YtDlp:  models.ToolInfo{Name: "yt-dlp"},
+		Ffmpeg: models.ToolInfo{Name: "FFmpeg"},
+	}
+	a.toolsMu.Unlock()
+
+	go a.RefreshToolStatus()
 	go a.watchClipboard()
 }
 
@@ -89,7 +97,7 @@ func (a *App) shutdown(_ context.Context) {
 // beforeClose intercepts OS-level close requests (e.g. Alt+F4 or taskbar close)
 // when downloads are still running.
 func (a *App) beforeClose(ctx context.Context) (prevent bool) {
-	if a.closingConfirmed || a.dlManager == nil || !a.dlManager.HasActiveDownloads() {
+	if a.closingConfirmed.Load() || a.dlManager == nil || !a.dlManager.HasActiveDownloads() {
 		return false
 	}
 
@@ -106,7 +114,7 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	}
 
 	a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
-	a.closingConfirmed = true
+	a.closingConfirmed.Store(true)
 	return false
 }
 
@@ -115,7 +123,7 @@ func (a *App) ConfirmCloseAndQuit() {
 	if a.dlManager != nil {
 		a.dlManager.StopActiveAndSaveFailed("Download stopped because the application was closed.")
 	}
-	a.closingConfirmed = true
+	a.closingConfirmed.Store(true)
 	if a.ctx != nil {
 		runtime.Quit(a.ctx)
 	}
@@ -178,6 +186,9 @@ func (a *App) ResetConfig() (models.AppConfig, error) {
 
 // SelectDownloadDirectory opens a native OS folder picker and returns the chosen path.
 func (a *App) SelectDownloadDirectory() (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("application is not ready")
+	}
 	cfg := a.GetConfig()
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
 		Title:            "Select Download Folder",
@@ -232,6 +243,9 @@ func (a *App) AnalyzeLink(rawURL string) (models.AnalyzeResult, error) {
 
 // StartPlaylistDownload enqueues a playlist download job into the playlist queue.
 func (a *App) StartPlaylistDownload(req models.PlaylistDownloadRequest) (models.PlaylistQueue, error) {
+	if a.dlManager == nil {
+		return models.PlaylistQueue{}, fmt.Errorf("download manager is not initialized")
+	}
 	return a.dlManager.EnqueuePlaylist(req)
 }
 
@@ -352,6 +366,9 @@ func (a *App) RetryPlaylistHistoryFailed(histID string) (models.PlaylistQueue, e
 
 // StartDownload enqueues a new download job and begins processing it.
 func (a *App) StartDownload(req models.DownloadRequest) (models.QueueItem, error) {
+	if a.dlManager == nil {
+		return models.QueueItem{}, fmt.Errorf("download manager is not initialized")
+	}
 	return a.dlManager.Enqueue(req)
 }
 
@@ -545,7 +562,7 @@ func (a *App) OpenFile(filePath, saveDir, title string) error {
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", resolved)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", resolved)
 	case "darwin":
 		cmd = exec.Command("open", resolved)
 	default:

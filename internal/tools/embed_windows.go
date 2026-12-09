@@ -3,24 +3,23 @@
 package tools
 
 import (
-	"crypto/sha256"
+	"compress/gzip"
 	"embed"
-	"encoding/hex"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
 
-//go:embed embedded/yt-dlp.exe embedded/ffmpeg.exe embedded/ffprobe.exe
+//go:embed embedded/yt-dlp.exe.gz embedded/ffmpeg.exe.gz embedded/ffprobe.exe.gz embedded/hashes.txt
 var embeddedTools embed.FS
 
-var embeddedFiles = []string{
-	"yt-dlp.exe",
-	"ffmpeg.exe",
-	"ffprobe.exe",
+type embeddedToolMeta struct {
+	name   string
+	size   int64
+	sha256 string
 }
 
 var (
@@ -42,20 +41,48 @@ func resolveEmbeddedExecutable(defaultName string) string {
 }
 
 func extractAllEmbeddedTools() map[string]string {
-	result := make(map[string]string, len(embeddedFiles))
+	metas := parseEmbeddedManifest()
+	result := make(map[string]string, len(metas))
+	if len(metas) == 0 {
+		return result
+	}
+
 	dir, err := embeddedToolsDir()
 	if err != nil {
 		return result
 	}
 
-	for _, name := range embeddedFiles {
-		embedPath := "embedded/" + name
-		targetPath := filepath.Join(dir, name)
-		if err := ensureExtractedFile(embedPath, targetPath); err == nil {
-			result[strings.ToLower(name)] = targetPath
+	for _, meta := range metas {
+		targetPath := filepath.Join(dir, meta.name)
+		if err := ensureExtractedFile(meta, targetPath); err == nil {
+			result[strings.ToLower(meta.name)] = targetPath
 		}
 	}
 	return result
+}
+
+func parseEmbeddedManifest() []embeddedToolMeta {
+	raw, err := embeddedTools.ReadFile("embedded/hashes.txt")
+	if err != nil {
+		return nil
+	}
+	var metas []embeddedToolMeta
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) != 3 {
+			continue
+		}
+		size, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || size <= 0 {
+			continue
+		}
+		metas = append(metas, embeddedToolMeta{
+			name:   fields[0],
+			size:   size,
+			sha256: strings.ToLower(fields[2]),
+		})
+	}
+	return metas
 }
 
 func embeddedToolsDir() (string, error) {
@@ -70,36 +97,25 @@ func embeddedToolsDir() (string, error) {
 	return dir, nil
 }
 
-func ensureExtractedFile(embedPath, targetPath string) error {
-	f, err := embeddedTools.Open(embedPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	expectedSize := info.Size()
-
-	sum, err := sha256Stream(f)
-	if err != nil {
-		return err
-	}
-
+func ensureExtractedFile(meta embeddedToolMeta, targetPath string) error {
 	stampPath := targetPath + ".sha256"
-	if diskInfo, err := os.Stat(targetPath); err == nil && !diskInfo.IsDir() && diskInfo.Size() == expectedSize {
-		if stampBytes, err := os.ReadFile(stampPath); err == nil && strings.TrimSpace(string(stampBytes)) == sum {
+	if diskInfo, err := os.Stat(targetPath); err == nil && !diskInfo.IsDir() && diskInfo.Size() == meta.size {
+		if stampBytes, err := os.ReadFile(stampPath); err == nil && strings.TrimSpace(string(stampBytes)) == meta.sha256 {
 			return nil
 		}
 	}
 
-	src, err := embeddedTools.Open(embedPath)
+	gzFile, err := embeddedTools.Open("embedded/" + meta.name + ".gz")
 	if err != nil {
 		return err
 	}
-	defer src.Close()
+	defer gzFile.Close()
+
+	gzReader, err := gzip.NewReader(gzFile)
+	if err != nil {
+		return err
+	}
+	defer gzReader.Close()
 
 	tmpPath := targetPath + ".tmp"
 	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
@@ -107,7 +123,7 @@ func ensureExtractedFile(embedPath, targetPath string) error {
 		return err
 	}
 
-	_, copyErr := io.Copy(out, src)
+	_, copyErr := io.Copy(out, gzReader)
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = os.Remove(tmpPath)
@@ -123,14 +139,6 @@ func ensureExtractedFile(embedPath, targetPath string) error {
 		return err
 	}
 
-	_ = os.WriteFile(stampPath, []byte(sum), 0o644)
+	_ = os.WriteFile(stampPath, []byte(meta.sha256), 0o644)
 	return nil
-}
-
-func sha256Stream(r fs.File) (string, error) {
-	h := sha256.New()
-	if _, err := io.Copy(h, r); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
