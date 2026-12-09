@@ -51,3 +51,20 @@ func TestAppStartupAndShutdownLifecycle(t *testing.T) {
 
 	app.shutdown(ctx)
 }
+
+func TestOpenFileValidation(t *testing.T) {
+	app := NewApp()
+
+	if err := app.OpenFile("", "", ""); err != nil {
+		t.Fatalf("expected nil error for empty paths, got %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	if err := app.OpenFile(tmpDir, "", ""); err == nil {
+		t.Fatal("expected error when attempting to open a directory")
+	}
+
+	if err := app.OpenFile("nonexistent_video_file.mp4", tmpDir, "nonexistent"); err == nil {
+		t.Fatal("expected error when file does not exist")
+	}
+}
