@@ -115,6 +115,13 @@ func resolveExecutable(defaultName, customPath string) (string, error) {
 		return trimmed, nil
 	}
 
+	if embedded := resolveEmbeddedExecutable(defaultName); embedded != "" {
+		if abs, err := filepath.Abs(embedded); err == nil {
+			return abs, nil
+		}
+		return embedded, nil
+	}
+
 	found, err := exec.LookPath(defaultName)
 	if err != nil {
 		if fallback := findFallbackExecutable(defaultName); fallback != "" {
