@@ -15,12 +15,12 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "Video Downloader",
-		Width:     1120,
-		Height:    760,
-		MinWidth:  920,
-		MinHeight: 620,
-		Frameless: true,
+        Title:     "Video Downloader",
+        Width:     1120,
+        Height:    700,
+        MinWidth:  850,
+        MinHeight: 560,
+        Frameless: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
