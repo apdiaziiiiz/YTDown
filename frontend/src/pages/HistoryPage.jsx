@@ -292,7 +292,12 @@ export default function HistoryPage({
                         try {
                           await onOpenFile(item.filePath, item.saveDir, item.title);
                         } catch (err) {
-                          pushNotification?.('error', 'File Not Found', 'Video may have been deleted or moved');
+                          const detail = typeof err === 'string' ? err : err?.message;
+                          pushNotification?.(
+                            'error',
+                            'Could Not Open File',
+                            detail || 'Video may have been deleted or moved',
+                          );
                         }
                       }}
                     >

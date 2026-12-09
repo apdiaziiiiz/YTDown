@@ -535,21 +535,15 @@ func (a *App) OpenFolder(path string) error {
 
 // OpenFile opens a downloaded media file with the OS default application.
 func (a *App) OpenFile(filePath, saveDir, title string) error {
-	if filePath == "" {
+	if filePath == "" && saveDir == "" {
 		return nil
 	}
 	resolved := downloader.ResolveDownloadedFilePath(saveDir, filePath, title)
+	if resolved == "" {
+		return fmt.Errorf("file not found: %s", filePath)
+	}
 	if st, err := os.Stat(resolved); err != nil || st.IsDir() {
 		return fmt.Errorf("file not found: %s", filePath)
 	}
-	var cmd *exec.Cmd
-	switch goruntime.GOOS {
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", resolved)
-	case "darwin":
-		cmd = exec.Command("open", resolved)
-	default:
-		cmd = exec.Command("xdg-open", resolved)
-	}
-	return cmd.Start()
+	return openPathWithOS(resolved)
 }
