@@ -298,6 +298,11 @@
   padding-top: 2px;
 }
 
+.video-meta-centered {
+  align-self: center;
+  padding-top: 0;
+}
+
 .video-title {
   margin: 0 0 4px;
   font-size: 16px;
@@ -311,10 +316,135 @@
   color: var(--text-secondary);
 }
 
+.video-meta-centered .video-subtitle {
+  margin-bottom: 0;
+}
+
 .video-formats {
   margin: 0;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.video-formats-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.quality-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.quality-pill {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.quality-pill:hover {
+  color: var(--text-primary);
+}
+
+.quality-pill.active {
+  background-color: var(--accent-blue);
+  color: #ffffff;
+}
+
+/* Analyzing skeleton state */
+.skeleton-thumb {
+  animation: pulse-bg 1.4s ease-in-out infinite;
+}
+
+.analyzing-status-text {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent-blue);
+}
+
+.skeleton-line {
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  animation: pulse-bg 1.4s ease-in-out infinite;
+}
+
+.skeleton-line-lg {
+  width: 72%;
+  margin-bottom: 8px;
+}
+
+.skeleton-line-sm {
+  width: 48%;
+}
+
+@keyframes pulse-bg {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.48;
+  }
+}
+
+/* Error state */
+.video-thumb.error-thumb {
+  background-color: rgba(220, 38, 38, 0.12);
+  color: var(--accent-red);
+}
+
+.video-error-title {
+  margin: 0 0 4px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--accent-red);
+}
+
+.video-error-desc {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.video-error-details-toggle {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.video-error-details-toggle:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.video-error-details {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
 }
 
 /* Download Options Card */
