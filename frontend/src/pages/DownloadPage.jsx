@@ -68,6 +68,23 @@ export default function DownloadPage({
   const prevQueueStatusesRef = useRef({});
   const prevPlaylistStatusesRef = useRef({});
 
+  const [mode, setMode] = useState(config?.defaultMode || 'video');
+  const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
+  const [format, setFormat] = useState(config?.defaultVideoFormat || 'MP4');
+  const [saveDir, setSaveDir] = useState(config?.downloadDir || '');
+
+  const resetDownloadOptions = useCallback(() => {
+    const nextMode = config?.defaultMode || 'video';
+    setMode(nextMode);
+    setQuality(config?.defaultQuality || 'Best available');
+    setFormat(
+      nextMode === 'audio'
+        ? config?.defaultAudioFormat || 'MP3'
+        : config?.defaultVideoFormat || 'MP4'
+    );
+    setSaveDir(config?.downloadDir || '');
+  }, [config]);
+
   const clearAnalyzedState = useCallback((clearUrl = false) => {
     setAnalysisType('video');
     setVideoInfo(EMPTY_VIDEO_INFO);
@@ -77,28 +94,17 @@ export default function DownloadPage({
     setAnalyzedUrl('');
     setAnalysisError('');
     setShowErrorDetails(false);
+    resetDownloadOptions();
     if (clearUrl) {
       setUrl('');
     }
-  }, []);
-
-  const [mode, setMode] = useState(config?.defaultMode || 'video');
-  const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
-  const [format, setFormat] = useState(config?.defaultVideoFormat || 'MP4');
-  const [saveDir, setSaveDir] = useState(config?.downloadDir || '');
+  }, [resetDownloadOptions]);
 
   useEffect(() => {
     if (config) {
-      setMode(config.defaultMode || 'video');
-      setQuality(config.defaultQuality || 'Best available');
-      setFormat(
-        (config.defaultMode || 'video') === 'audio'
-          ? config.defaultAudioFormat || 'MP3'
-          : config.defaultVideoFormat || 'MP4'
-      );
-      setSaveDir(config.downloadDir || '');
+      resetDownloadOptions();
     }
-  }, [config]);
+  }, [config, resetDownloadOptions]);
 
   useEffect(() => {
     const nextStatuses = {};
@@ -175,6 +181,7 @@ export default function DownloadPage({
     setAnalyzing(true);
     try {
       const result = await onAnalyzeUrl(trimmed);
+      resetDownloadOptions();
       if (result?.type === 'playlist' && result.playlist) {
         const pl = result.playlist;
         setAnalysisType('playlist');
