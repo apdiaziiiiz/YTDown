@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import QueueCard from '../components/QueueCard';
 import PlaylistQueueCard from '../components/PlaylistQueueCard';
 
@@ -7,6 +7,15 @@ const VIDEO_FORMATS = ['MP4', 'MKV', 'WEBM'];
 const AUDIO_FORMATS = ['MP3', 'M4A', 'WAV', 'FLAC'];
 const ACTIVE_ITEM_STATUSES = new Set(['waiting', 'downloading', 'processing', 'paused']);
 const ACTIVE_PLAYLIST_STATUSES = new Set(['waiting', 'downloading', 'paused']);
+const EMPTY_VIDEO_INFO = {
+  title: '',
+  channel: '',
+  duration: '',
+  resolutions: [],
+  hasAudioStreams: true,
+  thumbnail: '',
+  analyzed: false,
+};
 
 function sanitizeFolderName(name) {
   return (name || 'Playlist')
@@ -42,6 +51,7 @@ export default function DownloadPage({
   onOpenFolder,
 }) {
   const [url, setUrl] = useState('');
+  const [analyzedUrl, setAnalyzedUrl] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [analysisError, setAnalysisError] = useState('');
@@ -49,19 +59,28 @@ export default function DownloadPage({
   const [infoMsg, setInfoMsg] = useState('');
 
   const [analysisType, setAnalysisType] = useState('video'); // 'video' | 'playlist'
-  const [videoInfo, setVideoInfo] = useState({
-    title: '',
-    channel: '',
-    duration: '',
-    resolutions: [],
-    hasAudioStreams: true,
-    thumbnail: '',
-    analyzed: false,
-  });
+  const [videoInfo, setVideoInfo] = useState(EMPTY_VIDEO_INFO);
 
   const [playlistInfo, setPlaylistInfo] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [itemQualities, setItemQualities] = useState({});
+
+  const prevQueueStatusesRef = useRef({});
+  const prevPlaylistStatusesRef = useRef({});
+
+  const clearAnalyzedState = useCallback((clearUrl = false) => {
+    setAnalysisType('video');
+    setVideoInfo(EMPTY_VIDEO_INFO);
+    setPlaylistInfo(null);
+    setSelectedIds(new Set());
+    setItemQualities({});
+    setAnalyzedUrl('');
+    setAnalysisError('');
+    setShowErrorDetails(false);
+    if (clearUrl) {
+      setUrl('');
+    }
+  }, []);
 
   const [mode, setMode] = useState(config?.defaultMode || 'video');
   const [quality, setQuality] = useState(config?.defaultQuality || 'Best available');
@@ -80,6 +99,59 @@ export default function DownloadPage({
       setSaveDir(config.downloadDir || '');
     }
   }, [config]);
+
+  useEffect(() => {
+    const nextStatuses = {};
+    let finishedAnalyzedVideo = false;
+
+    for (const item of queue) {
+      nextStatuses[item.id] = item.status;
+      const prevStatus = prevQueueStatusesRef.current[item.id];
+      if (
+        item.status === 'completed' &&
+        prevStatus !== 'completed' &&
+        analysisType === 'video' &&
+        videoInfo.analyzed &&
+        analyzedUrl &&
+        item.url === analyzedUrl
+      ) {
+        finishedAnalyzedVideo = true;
+      }
+    }
+
+    prevQueueStatusesRef.current = nextStatuses;
+    if (finishedAnalyzedVideo) {
+      clearAnalyzedState(true);
+    }
+  }, [queue, analysisType, videoInfo.analyzed, analyzedUrl, clearAnalyzedState]);
+
+  useEffect(() => {
+    const nextStatuses = {};
+    let finishedAnalyzedPlaylist = false;
+
+    for (const pl of playlistQueue) {
+      nextStatuses[pl.id] = pl.status;
+      const prevStatus = prevPlaylistStatusesRef.current[pl.id];
+      const isFinished = pl.status === 'completed' || pl.status === 'completed_with_errors';
+      const wasFinished = prevStatus === 'completed' || prevStatus === 'completed_with_errors';
+
+      if (
+        isFinished &&
+        !wasFinished &&
+        analysisType === 'playlist' &&
+        playlistInfo &&
+        ((analyzedUrl && pl.url === analyzedUrl) ||
+          (playlistInfo.id && pl.playlistId === playlistInfo.id))
+      ) {
+        finishedAnalyzedPlaylist = true;
+      }
+    }
+
+    prevPlaylistStatusesRef.current = nextStatuses;
+    if (finishedAnalyzedPlaylist) {
+      clearAnalyzedState(true);
+    }
+  }, [playlistQueue, analysisType, playlistInfo, analyzedUrl, clearAnalyzedState]);
 
   const handleModeChange = (nextMode) => {
     setMode(nextMode);
@@ -107,6 +179,7 @@ export default function DownloadPage({
         const pl = result.playlist;
         setAnalysisType('playlist');
         setPlaylistInfo(pl);
+        setAnalyzedUrl(trimmed);
         const availIds = new Set(
           (pl.entries || []).filter((e) => e.available).map((e) => e.index)
         );
@@ -116,6 +189,7 @@ export default function DownloadPage({
         const vid = result?.video || result;
         setAnalysisType('video');
         setPlaylistInfo(null);
+        setAnalyzedUrl(trimmed);
         setVideoInfo({
           ...vid,
           resolutions: vid.resolutions?.length ? vid.resolutions : ['Best available'],
@@ -123,17 +197,7 @@ export default function DownloadPage({
         });
       }
     } catch (err) {
-      setAnalysisType('video');
-      setPlaylistInfo(null);
-      setVideoInfo({
-        title: '',
-        channel: '',
-        duration: '',
-        resolutions: [],
-        hasAudioStreams: true,
-        thumbnail: '',
-        analyzed: false,
-      });
+      clearAnalyzedState(false);
       setAnalysisError(String(err));
     } finally {
       setAnalyzing(false);
@@ -286,8 +350,11 @@ export default function DownloadPage({
           className="text-input url-input"
           value={url}
           onChange={(e) => {
-            setUrl(e.target.value);
-            if (analysisError) {
+            const nextUrl = e.target.value;
+            setUrl(nextUrl);
+            if (analyzedUrl && nextUrl.trim() !== analyzedUrl) {
+              clearAnalyzedState(false);
+            } else if (analysisError) {
               setAnalysisError('');
               setShowErrorDetails(false);
             }
