@@ -130,10 +130,16 @@ func TestQueuePauseResumeRetryFailureAndShutdown(t *testing.T) {
 }
 
 func TestHistoryPersistenceAndQueueOperations(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
 	tmpDir := t.TempDir()
 	cfgMgr, err := config.NewManager()
 	if err != nil {
 		t.Fatalf("config.NewManager failed: %v", err)
+	}
+	cfg := cfgMgr.Get()
+	cfg.HistoryRetention = 7
+	if _, err := cfgMgr.Save(cfg); err != nil {
+		t.Fatalf("cfgMgr.Save failed: %v", err)
 	}
 
 	mgr := &Manager{
@@ -260,5 +266,47 @@ func TestUpdateProgressDoesNotOverwritePausedStatus(t *testing.T) {
 	mgr.updateProgress("q-paused", 45, "5.0 MB/s", "00:20")
 	if mgr.queue[0].Status != "paused" || mgr.queue[0].Progress != 42 {
 		t.Fatalf("expected paused item to remain untouched, got %+v", mgr.queue[0])
+	}
+}
+
+func TestHistoryRetentionCleanup(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	tmpDir := t.TempDir()
+	cfgMgr, err := config.NewManager()
+	if err != nil {
+		t.Fatalf("config.NewManager failed: %v", err)
+	}
+
+	updatedCfg := cfgMgr.Get()
+	updatedCfg.HistoryRetention = 2
+	if _, err := cfgMgr.Save(updatedCfg); err != nil {
+		t.Fatalf("Save config failed: %v", err)
+	}
+
+	recentTS := time.Now().Add(-12 * time.Hour).Format("2006-01-02 15:04")
+	expiredTS := time.Now().Add(-72 * time.Hour).Format("2006-01-02 15:04")
+
+	mgr := &Manager{
+		ctx:                context.Background(),
+		cfgMgr:             cfgMgr,
+		historyPath:        filepath.Join(tmpDir, "history.json"),
+		playlistHistoryPath: filepath.Join(tmpDir, "pl_history.json"),
+		history: []models.HistoryItem{
+			{ID: "h-recent", Title: "Recent", CreatedAt: recentTS},
+			{ID: "h-old", Title: "Old", CreatedAt: expiredTS},
+		},
+		playlistHistory: []models.PlaylistHistoryItem{
+			{ID: "ph-recent", Title: "Recent PL", CreatedAt: recentTS},
+			{ID: "ph-old", Title: "Old PL", CreatedAt: expiredTS},
+		},
+	}
+
+	mgr.PruneExpiredHistory()
+
+	if len(mgr.history) != 1 || mgr.history[0].ID != "h-recent" {
+		t.Fatalf("expected only h-recent to remain, got %+v", mgr.history)
+	}
+	if len(mgr.playlistHistory) != 1 || mgr.playlistHistory[0].ID != "ph-recent" {
+		t.Fatalf("expected only ph-recent to remain, got %+v", mgr.playlistHistory)
 	}
 }

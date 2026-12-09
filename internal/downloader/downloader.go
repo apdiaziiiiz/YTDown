@@ -1208,6 +1208,43 @@ func (m *Manager) saveHistoryLocked() {
 	writeJSONAtomic(m.historyPath, m.history)
 }
 
+// PruneExpiredHistory removes history entries older than the configured retention days (when > 0).
+func (m *Manager) PruneExpiredHistory() {
+	cfg := m.cfgMgr.Get()
+	if cfg.HistoryRetention <= 0 {
+		return
+	}
+
+	m.mu.Lock()
+	prevHistLen := len(m.history)
+	m.cleanupHistory()
+	histChanged := len(m.history) != prevHistLen
+	var histSnap []models.HistoryItem
+	if histChanged {
+		histSnap = make([]models.HistoryItem, len(m.history))
+		copy(histSnap, m.history)
+	}
+
+	prevPlLen := len(m.playlistHistory)
+	m.cleanupPlaylistHistory()
+	plChanged := len(m.playlistHistory) != prevPlLen
+	var plSnap []models.PlaylistHistoryItem
+	if plChanged {
+		plSnap = make([]models.PlaylistHistoryItem, len(m.playlistHistory))
+		for i, h := range m.playlistHistory {
+			plSnap[i] = clonePlaylistHistoryItem(h)
+		}
+	}
+	m.mu.Unlock()
+
+	if histChanged {
+		m.emitHistory(histSnap)
+	}
+	if plChanged {
+		m.emitPlaylistHistory(plSnap)
+	}
+}
+
 func (m *Manager) snapshotQueueLocked() []models.QueueItem {
 	out := make([]models.QueueItem, len(m.queue))
 	for i, item := range m.queue {

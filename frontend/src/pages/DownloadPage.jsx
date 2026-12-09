@@ -202,16 +202,17 @@ export default function DownloadPage({
         setItemQualities({});
       } else {
         const vid = result?.video || result;
-        const nextResolutions = vid.resolutions?.length ? vid.resolutions : ['Best available'];
+        const rawResolutions = vid.resolutions || [];
+        const validQualities = ['Best available', ...rawResolutions.filter((r) => r !== 'Best available')];
         setAnalysisType('video');
         setPlaylistInfo(null);
         setAnalyzedUrl(trimmed);
         setVideoInfo({
           ...vid,
-          resolutions: nextResolutions,
+          resolutions: rawResolutions.length ? rawResolutions : ['Best available'],
           analyzed: true,
         });
-        setQuality((prev) => (nextResolutions.includes(prev) ? prev : nextResolutions[0]));
+        setQuality((prev) => (validQualities.includes(prev) ? prev : 'Best available'));
       }
     } catch (err) {
       if (reqId !== analyzeRequestIdRef.current) return;

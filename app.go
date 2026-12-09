@@ -164,6 +164,9 @@ func (a *App) SaveConfig(cfg models.AppConfig) (models.AppConfig, error) {
 		_ = os.MkdirAll(saved.DownloadDir, 0o755)
 	}
 	if a.dlManager != nil {
+		if saved.HistoryRetention > 0 {
+			a.dlManager.PruneExpiredHistory()
+		}
 		a.dlManager.Dispatch()
 	}
 
@@ -534,8 +537,9 @@ func (a *App) OpenFolder(path string) error {
 	if path == "" {
 		path = a.GetConfig().DownloadDir
 	}
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		_ = os.MkdirAll(path, 0o755)
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("folder not found: %s", path)
 	}
 
 	var cmd *exec.Cmd

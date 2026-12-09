@@ -275,6 +275,14 @@ export default function App() {
     }
   };
 
+  const handleOpenFolder = useCallback(async (path) => {
+    try {
+      await openFolder(path);
+    } catch (err) {
+      pushNotification('error', 'Folder Not Found', err?.message || 'The download folder may have been deleted or moved.');
+    }
+  }, [pushNotification]);
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -314,7 +322,7 @@ export default function App() {
               onResumePlaylistItem={resumePlaylistItem}
               onCancelPlaylistItem={cancelPlaylistItem}
               onRetryPlaylistItem={retryPlaylistItem}
-              onOpenFolder={openFolder}
+              onOpenFolder={handleOpenFolder}
             />
           </div>
 
@@ -323,7 +331,7 @@ export default function App() {
               history={history}
               playlistHistory={playlistHistory}
               onOpenFile={openFile}
-              onOpenFolder={openFolder}
+              onOpenFolder={handleOpenFolder}
               onRemoveHistoryItem={removeHistoryItem}
               onClearHistory={clearHistory}
               onRedownload={handleRedownload}

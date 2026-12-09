@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 )
 
@@ -50,4 +51,15 @@ func TestAppStartupAndShutdownLifecycle(t *testing.T) {
 	}
 
 	app.shutdown(ctx)
+}
+
+func TestOpenMissingFileAndFolderReturnError(t *testing.T) {
+	app := NewApp()
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	if err := app.OpenFolder(missingDir); err == nil {
+		t.Fatalf("expected OpenFolder to return error for missing directory %s", missingDir)
+	}
+	if err := app.OpenFile(filepath.Join(missingDir, "video.mp4"), missingDir, "Missing Video"); err == nil {
+		t.Fatalf("expected OpenFile to return error for missing file")
+	}
 }
