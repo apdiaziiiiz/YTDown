@@ -115,6 +115,10 @@ func resolveExecutable(defaultName, customPath string) (string, error) {
 		return trimmed, nil
 	}
 
+	if bundled := findBundledExecutable(defaultName); bundled != "" {
+		return bundled, nil
+	}
+
 	found, err := exec.LookPath(defaultName)
 	if err != nil {
 		if fallback := findFallbackExecutable(defaultName); fallback != "" {
