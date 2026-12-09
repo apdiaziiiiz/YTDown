@@ -236,7 +236,7 @@ export default function App() {
         />
 
         <main className="main-content">
-          {activePage === 'download' && (
+          <div style={{ display: activePage === 'download' ? 'block' : 'none' }}>
             <DownloadPage
               config={config}
               queue={queue}
@@ -263,7 +263,7 @@ export default function App() {
               onRetryPlaylistItem={retryPlaylistItem}
               onOpenFolder={openFolder}
             />
-          )}
+          </div>
 
           {activePage === 'history' && (
             <HistoryPage
