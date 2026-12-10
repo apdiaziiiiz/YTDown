@@ -25,7 +25,11 @@ go.work.sum
 
 /build/bin/
 /build/bin-*/
-/build/windows/installer/
+/build/windows/installer/*
+!/build/windows/installer/YTDown.iss
+/release/
+internal/tools/bundled/*.zip
+frontend/package.json.md5
 
 # =====================================
 # React / Node.js
