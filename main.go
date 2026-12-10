@@ -15,7 +15,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-        Title:     "Video Downloader",
+        Title:     "YTDown",
         Width:     1120,
         Height:    700,
         MinWidth:  850,

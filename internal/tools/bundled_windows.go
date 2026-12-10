@@ -41,7 +41,7 @@ func bundledToolsDir() (string, error) {
 		cacheBase = os.TempDir()
 	}
 
-	targetDir := filepath.Join(cacheBase, "VideoDownloader", "tools", hashTag)
+	targetDir := filepath.Join(cacheBase, "YTDown", "tools", hashTag)
 	readyFile := filepath.Join(targetDir, ".ready")
 
 	if _, err := os.Stat(readyFile); err == nil && allBundledFilesPresent(targetDir) {

@@ -225,7 +225,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="app-title">Video Downloader</div>
+        <div className="app-title">YTDown</div>
         <WindowControls onClose={handleCloseRequest} />
       </header>
 

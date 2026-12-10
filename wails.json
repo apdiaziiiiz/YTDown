@@ -1,7 +1,7 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "YoutubeDownloader",
-  "outputfilename": "YoutubeDownloader",
+  "name": "YTDown",
+  "outputfilename": "YTDown",
   "frontend:install": "npm install",
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
@@ -11,10 +11,10 @@
     "email": "ziizoforlearning@gmail.com"
   },
   "info": {
-    "companyName": "VideoDownloader",
-    "productName": "Video Downloader",
+    "companyName": "YTDown",
+    "productName": "YTDown",
     "productVersion": "1.0.0",
-    "copyright": "Copyright (c) 2026 VideoDownloader",
+    "copyright": "Copyright (c) 2026 YTDown",
     "comments": "Desktop video and audio downloader powered by yt-dlp and FFmpeg"
   }
 }

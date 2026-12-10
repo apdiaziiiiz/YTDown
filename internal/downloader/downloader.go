@@ -163,7 +163,7 @@ func NewManager(cfgMgr *config.Manager, onQueueChange func([]models.QueueItem), 
 	if err != nil || configBase == "" {
 		configBase = "."
 	}
-	baseDir := filepath.Join(configBase, "VideoDownloader")
+	baseDir := filepath.Join(configBase, "YTDown")
 	histPath := filepath.Join(baseDir, "history.json")
 	plQueuePath := filepath.Join(baseDir, "playlist_queue.json")
 	plHistPath := filepath.Join(baseDir, "playlist_history.json")

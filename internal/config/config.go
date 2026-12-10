@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	appDirName     = "VideoDownloader"
+	appDirName     = "YTDown"
 	configFileName = "config.json"
 )
 

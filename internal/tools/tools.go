@@ -200,7 +200,7 @@ func CheckYtDlpUpdate(ctx context.Context, currentVersion string) models.ToolUpd
 		return result
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "VideoDownloader")
+	req.Header.Set("User-Agent", "YTDown")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
